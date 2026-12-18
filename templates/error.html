@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Aviso{% endblock %}
+{% block body %}
+<div class="notice error" role="alert">{{ message }}</div>
+<a class="button secondary" href="{{ url_for('index') }}">Volver al inventario</a>
+{% endblock %}

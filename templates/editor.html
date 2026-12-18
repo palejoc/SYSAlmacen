@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}{{ product.name if product else 'Nuevo producto' }}{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('index') }}">← Inventario</a>
+<div class="page-heading editor-heading">
+  <div>
+    <h1>{{ product.name if product else 'Nuevo producto' }}</h1>
+    {% if product %}<p class="sku">{{ product.sku }}</p>{% endif %}
+  </div>
+</div>
+{% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+<div class="editor-layout">
+  <form method="post" enctype="multipart/form-data" class="editor-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if product %}<input type="hidden" name="revision" value="{{ revision if revision is defined else product.revision }}">{% endif %}
+    <section class="panel form-panel">
+      <h2>Datos del producto</h2>
+      <div class="form-grid">
+        <label class="wide">Nombre <input name="name" maxlength="150" value="{{ values.get('name', '') }}" required autocomplete="off"></label>
+        <label>Precio ({{ currency }}) <input name="price" inputmode="decimal" placeholder="0.00" value="{{ values.get('price', '') }}" required></label>
+        <label>Stock local <input name="stock" type="number" min="0" max="9999999" value="{{ values.get('stock', 0) }}" required></label>
+        <label>Categoría local <input name="category" maxlength="80" value="{{ values.get('category', '') }}"></label>
+        <label>Talla <input name="size" maxlength="50" value="{{ values.get('size', '') }}"></label>
+        <label>Color <input name="color" maxlength="50" value="{{ values.get('color', '') }}"></label>
+        <label class="wide">Descripción <textarea name="description" rows="4" maxlength="5000">{{ values.get('description', '') }}</textarea></label>
+      </div>
+    </section>
+    <section class="panel form-panel">
+      <h2>Fotos del producto</h2>
+      <p class="hint">Hasta 8 fotos en JPG, PNG o WebP. Máximo 8 MB por foto. La primera es la portada.</p>
+      {% if photos %}
+      <div class="gallery">
+        {% for photo in photos %}
+        <div class="photo-card">
+          <img src="{{ url_for('photo', photo_id=photo.photo_id) }}" alt="Foto {{ loop.index }}">
+          <label><input type="radio" name="cover" value="{{ photo.photo_id }}" {{ 'checked' if loop.first }}> Portada</label>
+          <label><input type="checkbox" name="remove" value="{{ photo.photo_id }}"> Quitar</label>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <label class="file-label">Agregar fotos
+        <input type="file" name="photos" id="photos" accept="image/jpeg,image/png,image/webp" multiple>
+      </label>
+      <div class="gallery previews" id="previews" aria-live="polite"></div>
+    </section>
+    <button class="button primary" type="submit">Guardar producto</button>
+  </form>
+  <aside class="panel form-panel integration">
+    <h2>WooCommerce</h2>
+    {% if product %}
+      {% if product.sync_error %}<span class="pill bad">Error de envío</span>
+      <p>{{ product.sync_error }}</p>
+      {% elif product.synced_revision == product.revision %}<span class="pill good">Sincronizado</span>
+      {% else %}<span class="pill pending">Pendiente</span>{% endif %}
+      {% if product.woo_id %}
+      <p>Producto #{{ product.woo_id }}<br>Último envío {{ product.synced_at }}</p>
+      <p>Marca la casilla si quieres reemplazar el stock de WooCommerce con el stock local.</p>
+      {% elif config.WOO_NEW_STATUS == 'draft' %}
+      <p>El primer envío crea un borrador en la tienda.</p>
+      {% endif %}
+      {% if woo_configured %}
+      <form method="post" action="{{ url_for('sync', product_id=product.id) }}" class="sync-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="revision" value="{{ product.revision }}">
+        {% if product.woo_id %}<label class="check-stock"><input type="checkbox" name="send_stock" value="1"> Enviar también el stock</label>{% endif %}
+        <button class="button primary" type="submit">Enviar a WooCommerce</button>
+        <span class="hint">Se enviará la última ficha guardada.</span>
+      </form>
+      {% else %}
+      <p class="hint">Falta configurar la conexión con la tienda.</p>
+      {% endif %}
+    {% else %}
+    <p>El SKU se genera al guardar. Luego podrás enviar la ficha a la tienda.</p>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

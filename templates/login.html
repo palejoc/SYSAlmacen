@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Iniciar sesión{% endblock %}
+{% block body %}
+<section class="panel form-panel login">
+  <h1>Almacén Pimienta Kids</h1>
+  <p>Inicia sesión para administrar el inventario.</p>
+  {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Usuario <input name="username" autocomplete="username" maxlength="120" required autofocus></label>
+    <label>Contraseña <input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
+    <button class="button primary">Entrar al almacén</button>
+  </form>
+</section>
+{% endblock %}
