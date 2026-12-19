@@ -8,7 +8,7 @@ Los pedidos, ajustes y devoluciones hechos en WooCommerce se gestionan allí. Co
 
 ## Primera instalación en Windows
 
-Requiere Git y Python 3.12. Para la tarea de inicio automático, instala Python para todos los usuarios. Abre PowerShell en la carpeta donde guardas tus sistemas y clona el repositorio con la cuenta que tiene acceso.
+Requiere Git y Python 3.10 a 3.14. `py -0p` muestra las instalaciones que conoce el lanzador. Para la tarea de inicio automático, usa una instalación de Python para todos los usuarios. Abre PowerShell en la carpeta donde guardas tus sistemas y clona el repositorio con la cuenta que tiene acceso. [Instaladores oficiales para Windows](https://www.python.org/downloads/windows/)
 
 ```powershell
 git clone https://github.com/palejoc/SYSAlmacen.git
@@ -20,6 +20,12 @@ $almacenPython = '.\.venv\Scripts\python.exe'
 ```
 
 El comando pide la contraseña dos veces sin mostrarla. Abre [http://127.0.0.1:8002](http://127.0.0.1:8002) desde el servidor. Si el puerto 8002 está ocupado, configura `ALMACEN_PORT` en `.env` y usa ese valor en el proxy y en los chequeos. La instalación usa su propio entorno Python, configuración y base de datos.
+
+Si el lanzador y el PATH no detectan el Python que ya usas en el servidor, pasa su ruta completa al instalador. Cambia la ruta del ejemplo por la de tu instalación.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preparar.ps1 -PythonExe 'C:\Program Files\Python313\python.exe'
+```
 
 ## Conectar la tienda
 
