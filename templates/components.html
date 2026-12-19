@@ -1,0 +1,32 @@
+{% macro icon(name) -%}<span class="icon icon-{{ name }}" aria-hidden="true"></span>{%- endmacro %}
+
+{% macro status(product) -%}
+  {% if product.sync_error %}<span class="pill bad">Error de envío</span>
+  {% elif product.synced_revision == product.revision %}<span class="pill good">Sincronizado</span>
+  {% else %}<span class="pill pending">Pendiente</span>{% endif %}
+{%- endmacro %}
+
+{% macro product_table(products, currency) %}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Producto</th><th>SKU</th><th>Precio</th><th>Stock</th><th>WooCommerce</th><th><span class="sr-only">Abrir</span></th></tr></thead>
+    <tbody>
+      {% for product in products %}
+      <tr>
+        <td><a class="product-link" href="{{ url_for('editor', product_id=product.id) }}">
+          {% if product.cover %}
+          <img class="thumbnail" src="{{ url_for('photo', photo_id=product.cover) }}" alt="" loading="lazy">
+          {% else %}<span class="thumbnail empty-thumb">{{ icon('images') }}</span>{% endif %}
+          <span><strong>{{ product.name }}</strong>
+          {% if product.category or product.size or product.color %}<small>{{ [product.category, product.size, product.color] | select | join(' · ') }}</small>{% endif %}</span>
+        </a></td>
+        <td class="sku">{{ product.sku }}</td>
+        <td class="nowrap">{{ currency }} {{ product.price_cents | money }}</td>
+        <td>{{ product.stock }}</td><td>{{ status(product) }}</td>
+        <td><a class="row-link" aria-label="Abrir {{ product.name }}" href="{{ url_for('editor', product_id=product.id) }}">{{ icon('chevron-right') }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}

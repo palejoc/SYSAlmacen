@@ -20,6 +20,7 @@ from markupsafe import escape
 from PIL import Image, ImageOps
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import catalog
 from woo import Woo, WooError
 
 ROOT = Path(__file__).resolve().parent
@@ -65,7 +66,7 @@ def connect():
 
 with closing(connect()) as connection:
     connection.execute("PRAGMA journal_mode = WAL")
-    connection.executescript((ROOT / "schema.sql").read_text(encoding="utf-8"))
+    catalog.migrate(connection, ROOT)
 
 
 def db():
@@ -167,6 +168,33 @@ def logout():
 
 @app.get("/")
 def index():
+    if request.args:
+        return inventory()
+    summary = inventory_summary()
+    recent = db().execute(
+        """SELECT products.*, (SELECT photo_id FROM photos WHERE product_id = products.id
+           ORDER BY position LIMIT 1) AS cover FROM products ORDER BY id DESC LIMIT 7"""
+    ).fetchall()
+    gallery = db().execute(
+        """SELECT p.id, p.name, p.price_cents,
+           (SELECT photo_id FROM photos WHERE product_id = p.id ORDER BY position LIMIT 1) AS cover
+           FROM products p WHERE EXISTS (SELECT 1 FROM photos WHERE product_id = p.id)
+           ORDER BY p.id DESC LIMIT 4"""
+    ).fetchall()
+    return render_template("dashboard.html", summary=summary, recent=recent, gallery=gallery)
+
+
+def inventory_summary():
+    return db().execute(
+        """SELECT count(*) AS products, coalesce(sum(stock), 0) AS units,
+           count(CASE WHEN synced_revision = revision AND sync_error IS NULL THEN 1 END) AS synced,
+           count(CASE WHEN stock = 0 THEN 1 END) AS out_of_stock
+           FROM products"""
+    ).fetchone()
+
+
+@app.get("/productos")
+def inventory():
     query = request.args.get("q", "").strip()[:120]
     filter_by = request.args.get("estado", "")
     page = request.args.get("pagina", 1, type=int)
@@ -189,13 +217,37 @@ def index():
              ORDER BY id DESC LIMIT 24 OFFSET ?""",
         [*args, (page - 1) * 24],
     ).fetchall()
-    summary = db().execute(
-        """SELECT count(*) AS products, coalesce(sum(stock), 0) AS units,
-           count(CASE WHEN synced_revision = revision AND sync_error IS NULL THEN 1 END) AS synced
-           FROM products"""
-    ).fetchone()
-    return render_template("index.html", products=products, summary=summary, total=total,
+    return render_template("inventory.html", products=products, total=total,
                            query=query, filter_by=filter_by, page=page, pages=pages)
+
+
+@app.route("/catalogo/<kind>", methods=["GET", "POST"])
+def catalog_entries(kind):
+    if kind not in catalog.KINDS:
+        abort(404)
+    error = None
+    if request.method == "POST":
+        try:
+            if kind == "template" and request.form.get("action") == "default":
+                with db() as connection:
+                    template_id = request.form.get("template_id", type=int)
+                    if not connection.execute(
+                        "SELECT 1 FROM catalog_entries WHERE kind = 'template' AND id = ?", (template_id,),
+                    ).fetchone():
+                        abort(404)
+                    connection.execute("UPDATE catalog_entries SET is_default = 0 WHERE kind = 'template'")
+                    connection.execute("UPDATE catalog_entries SET is_default = 1 WHERE id = ?", (template_id,))
+                flash("Plantilla predeterminada actualizada.")
+            else:
+                catalog.save_entry(db(), kind, request.form)
+                flash(f"{catalog.KINDS[kind][1]} guardada." if kind != "attribute" else "Atributo guardado.")
+            return redirect(url_for("catalog_entries", kind=kind))
+        except sqlite3.IntegrityError:
+            error = "Ya existe un registro con ese nombre."
+        except ValueError as exception:
+            error = str(exception)
+    return render_template("catalog.html", kind=kind, labels=catalog.KINDS[kind],
+                           entries=catalog.groups(db())[kind], values=request.form, error=error)
 
 
 def product_or_404(product_id):
@@ -221,15 +273,39 @@ def form_values():
             raise ValueError(f"Un campo de texto supera el máximo de {limit} caracteres.")
     if not values["name"]:
         raise ValueError("Escribe el nombre del producto.")
-    price = values["price"].replace(",", ".")
-    if not re.fullmatch(r"[0-9]{1,7}(\.[0-9]{1,2})?", price):
-        raise ValueError("Ingresa un precio válido con hasta dos decimales.")
+    values["price_cents"] = price_in_cents(values["price"])
     if not re.fullmatch(r"[0-9]{1,7}", values["stock"]):
         raise ValueError("Ingresa una cantidad entera entre 0 y 9 999 999.")
-    whole, _, fraction = price.partition(".")
-    values["price_cents"] = int(whole) * 100 + int(fraction.ljust(2, "0"))
     values["stock"] = int(values["stock"])
     return values
+
+
+def price_in_cents(raw):
+    price = raw.strip().replace(",", ".")
+    if not re.fullmatch(r"[0-9]{1,7}(\.[0-9]{1,2})?", price):
+        raise ValueError("Ingresa un precio válido con hasta dos decimales.")
+    whole, _, fraction = price.partition(".")
+    return int(whole) * 100 + int(fraction.ljust(2, "0"))
+
+
+def promotion_from_form(form):
+    if form.get("promo_enabled") != "1":
+        return []
+    tiers = []
+    for index in range(2):
+        quantity = form.get(f"promo_qty_{index}", "").strip()
+        price = form.get(f"promo_total_{index}", "").strip()
+        if not quantity and not price:
+            continue
+        if not re.fullmatch(r"[0-9]{1,3}", quantity) or int(quantity) < 2:
+            raise ValueError("Usa cantidades de 2 a 999 unidades en la promoción.")
+        total = price_in_cents(price)
+        if total < 1:
+            raise ValueError("El precio total de un pack debe ser mayor que cero.")
+        tiers.append({"quantity": int(quantity), "total": total})
+    if not tiers or len({tier["quantity"] for tier in tiers}) != len(tiers):
+        raise ValueError("Completa al menos un pack y usa cantidades diferentes.")
+    return sorted(tiers, key=lambda tier: tier["quantity"])
 
 
 def prepare_image(upload):
@@ -257,13 +333,28 @@ def prepare_image(upload):
 def editor(product_id=None):
     current = product_or_404(product_id) if product_id is not None else None
     photos = photo_list(product_id)
+    entries = catalog.groups(db())
+    selected = catalog.selections(db(), product_id)
+    template_id, template_inputs, promotion = catalog.product_options(db(), product_id)
+    view = {
+        "product": current, "photos": photos, "entries": entries,
+        "selected_categories": [str(row["id"]) for row in selected["category"]],
+        "selected_tags": [str(row["id"]) for row in selected["tag"]],
+        "selected_attributes": {row["id"]: row["value"] for row in selected["attribute"]},
+        "template_id": template_id, "template_inputs": template_inputs,
+        "promotion": promotion, "promo_enabled": bool(promotion),
+    }
     if request.method == "GET":
         values = dict(current) if current else {"stock": 0}
         if current:
             values["price"] = money(current["price_cents"])
-        return render_template("editor.html", product=current, photos=photos, values=values)
+        return render_template("editor.html", values=values, **view)
     try:
         values = form_values()
+        categories, tags, attributes = catalog.fields_from_form(entries, request.form)
+        template, inputs = catalog.template_from_form(entries["template"], request.form)
+        promotion = promotion_from_form(request.form)
+        values["category"] = ", ".join(entry["name"] for entry in categories)
         removed = set(request.form.getlist("remove"))
         kept = [photo["photo_id"] for photo in photos if photo["photo_id"] not in removed]
         cover = request.form.get("cover")
@@ -274,11 +365,18 @@ def editor(product_id=None):
         if len(kept) + len(uploads) > MAX_PHOTOS:
             raise ValueError("Puedes guardar hasta 8 fotos por producto.")
         new_photos = [prepare_image(upload) for upload in uploads]
-        parameters = [values[key] for key in FIELDS]
         if not catalog_lock.acquire(blocking=False):
             raise ValueError("Hay un envío en curso. Vuelve a guardar cuando termine.")
         try:
             with db() as connection:
+                sku = current["sku"] if current else "PK-" + secrets.token_hex(5).upper()
+                while not current and connection.execute("SELECT 1 FROM products WHERE sku = ?", (sku,)).fetchone():
+                    sku = "PK-" + secrets.token_hex(5).upper()
+                if template:
+                    values["description"] = catalog.render_description(template, inputs, values, sku, app.config["CURRENCY"])
+                    if len(values["description"]) > 5000:
+                        raise ValueError("La descripción generada supera los 5000 caracteres.")
+                parameters = [values[key] for key in FIELDS]
                 if current:
                     assignments = ", ".join(key + " = ?" for key in FIELDS)
                     changed = connection.execute(
@@ -291,13 +389,12 @@ def editor(product_id=None):
                     connection.executemany("DELETE FROM photos WHERE product_id = ? AND photo_id = ?",
                                            [(product_id, photo_id) for photo_id in removed])
                 else:
-                    sku = "PK-" + secrets.token_hex(5).upper()
-                    while connection.execute("SELECT 1 FROM products WHERE sku = ?", (sku,)).fetchone():
-                        sku = "PK-" + secrets.token_hex(5).upper()
                     product_id = connection.execute(
                         """INSERT INTO products (ref, sku, name, price_cents, stock, category, size, color, description)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", [uuid4().hex, sku, *parameters],
                     ).lastrowid
+                catalog.save_product_details(connection, product_id, categories, tags, attributes,
+                                             template, inputs, promotion)
                 connection.executemany("UPDATE photos SET position = ? WHERE photo_id = ?",
                                        list(enumerate(kept)))
                 connection.executemany(
@@ -308,8 +405,17 @@ def editor(product_id=None):
         finally:
             catalog_lock.release()
     except ValueError as error:
-        return render_template("editor.html", product=current, photos=photos, values=request.form,
-                               revision=request.form.get("revision"), error=str(error)), 400
+        view.update(
+            selected_categories=request.form.getlist("categories"), selected_tags=request.form.getlist("tags"),
+            selected_attributes={entry["id"]: request.form.get(f"attribute_{entry['id']}")
+                                 for entry in entries["attribute"]},
+            template_id=request.form.get("template", type=int),
+            template_inputs={key.removeprefix("template_"): value for key, value in request.form.items()
+                             if key.startswith("template_")},
+            promo_enabled=request.form.get("promo_enabled") == "1",
+        )
+        return render_template("editor.html", values=request.form, submitted=True,
+                               revision=request.form.get("revision"), error=str(error), **view), 400
     flash("Producto guardado en el almacén.")
     return redirect(url_for("editor", product_id=product_id))
 
@@ -358,16 +464,37 @@ def sync(product_id):
             {"name": title, "options": [item[field]], "visible": True, "variation": False}
             for title, field in (("Talla", "size"), ("Color", "color")) if item[field]
         ]
+        selected = catalog.selections(db(), product_id)
+        attributes.extend(
+            {"name": row["name"], "options": [row["value"]], "visible": True, "variation": False}
+            for row in selected["attribute"]
+        )
         payload = {
             "name": item["name"], "regular_price": money(item["price_cents"]),
             "description": str(escape(item["description"])).replace("\n", "<br>"),
             "images": images, "attributes": attributes,
         }
+        metadata = []
+        if remote is None:
+            metadata.append({"key": "sysalmacen_ref", "value": item["ref"]})
+        for field, kind in (("categories", "category"), ("tags", "tag")):
+            ids = [woo.term_id(field, row["name"]) for row in selected[kind]]
+            key = f"sysalmacen_{field}"
+            previous = next((entry["value"] for entry in (remote or {}).get("meta_data", [])
+                             if entry.get("key") == key), [])
+            if not isinstance(previous, list):
+                previous = []
+            if ids or previous:
+                current_ids = [entry["id"] for entry in (remote or {}).get(field, [])]
+                attached = list(dict.fromkeys([*ids, *(value for value in current_ids if value not in previous)]))
+                payload[field] = [{"id": value} for value in attached]
+                metadata.append({"key": key, "value": ids})
+        if metadata:
+            payload["meta_data"] = metadata
         if remote is None or request.form.get("send_stock") == "1":
             payload.update(manage_stock=True, stock_quantity=item["stock"])
         if remote is None:
-            payload.update(sku=item["sku"], type="simple", status=woo.new_status,
-                           meta_data=[{"key": "sysalmacen_ref", "value": item["ref"]}])
+            payload.update(sku=item["sku"], type="simple", status=woo.new_status)
             result = woo.request("POST", "wc/v3/products", json=payload)
         else:
             result = woo.request("PUT", f"wc/v3/products/{woo.id_from(remote)}", json=payload)
@@ -414,6 +541,12 @@ def check_woo():
     except WooError as error:
         raise click.ClickException(str(error)) from None
     click.echo("WooCommerce y WordPress respondieron a las consultas autenticadas.")
+
+
+@app.cli.command("actualizar-bd")
+def upgrade_database():
+    version = db().execute("PRAGMA user_version").fetchone()[0]
+    click.echo(f"Base de datos de SYSAlmacen lista. Esquema {version}.")
 
 
 @app.cli.command("respaldo")

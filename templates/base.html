@@ -4,29 +4,56 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Almacén{% endblock %} · Pimienta Kids</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/sweetalert2.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}">
+  <script src="{{ url_for('static', filename='vendor/sweetalert2.min.js') }}" defer></script>
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
-<body>
+{% from 'components.html' import icon %}
+{% set logged_in = session.get('login') %}
+{% set endpoint = request.endpoint %}
+<body class="{{ 'workspace' if logged_in else 'guest' }}">
 <header class="topbar">
   <div class="top-inner">
+    {% if logged_in %}
+    <button class="button quiet menu-toggle" type="button" aria-label="Menú" aria-controls="workspace-nav" aria-expanded="false" data-menu>{{ icon('list') }}</button>
+    {% endif %}
     <a class="brand" href="{{ url_for('index') }}">
       <span class="brand-icon" aria-hidden="true"><i></i></span>
       <span>Pimienta <em>Kids</em><small>Gestión de almacén</small></span>
     </a>
-    {% if session.get('login') %}
+    {% if logged_in %}
+    <div class="top-actions">
+    <a class="button quiet" href="{{ url_for('editor') }}" aria-label="Nuevo producto" title="Nuevo producto">{{ icon('plus-lg') }} <span>Nuevo producto</span></a>
     <form method="post" action="{{ url_for('logout') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="button quiet" type="submit">Cerrar sesión</button>
+      <button class="button quiet" type="submit" aria-label="Cerrar sesión" title="Cerrar sesión">{{ icon('box-arrow-right') }}</button>
     </form>
+    </div>
     {% endif %}
   </div>
 </header>
-<main class="container">
+<div class="{{ 'app-shell' if logged_in else '' }}">
+{% if logged_in %}
+<aside class="sidebar" id="workspace-nav">
+  <nav aria-label="Navegación del almacén">
+    <a href="{{ url_for('index') }}" {{ 'aria-current=page' if endpoint == 'index' }}>{{ icon('grid') }} Panel</a>
+    <a href="{{ url_for('inventory') }}" {{ 'aria-current=page' if endpoint in ('inventory', 'editor', 'sync') }}>{{ icon('box-seam') }} Productos</a>
+    <div class="nav-section">Catálogo</div>
+    {% for kind, label, glyph in [('category','Categorías','collection'), ('attribute','Atributos','sliders'), ('tag','Etiquetas','tag'), ('template','Plantillas','file-text')] %}
+    <a href="{{ url_for('catalog_entries', kind=kind) }}" {{ 'aria-current=page' if endpoint == 'catalog_entries' and request.view_args.kind == kind }}>{{ icon(glyph) }} {{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="sidebar-status"><i class="{{ 'online' if woo_configured }}"></i> WooCommerce {{ 'configurado' if woo_configured else 'sin configurar' }}</div>
+</aside>
+{% endif %}
+<main class="container" id="main">
   {% for category, message in get_flashed_messages(with_categories=true) %}
-  <div class="notice {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>
+  <div class="notice {{ category }}" data-alert="{{ 'error' if category == 'error' else 'success' }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>
   {% endfor %}
   {% block body %}{% endblock %}
 </main>
+</div>
 </body>
 </html>

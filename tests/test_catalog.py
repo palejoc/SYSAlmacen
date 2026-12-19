@@ -3,15 +3,38 @@ import os
 import re
 import sqlite3
 import unittest
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import requests
 from PIL import Image
+from catalog import migrate
 
 
 class CatalogTest(unittest.TestCase):
+    def test_migration_keeps_legacy_products_and_photos(self):
+        root = Path(__file__).resolve().parents[1]
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.executescript((root / "schema.sql").read_text(encoding="utf-8"))
+            connection.execute(
+                """INSERT INTO products (id, ref, sku, name, price_cents, stock, category, size, color,
+                   description, woo_id, synced_revision)
+                   VALUES (1, 'ref', 'PK-1', 'Polo', 3000, 4, 'Ropa bebé', '', '', 'Detalle anterior', 21, 1)"""
+            )
+            connection.execute("INSERT INTO photos VALUES ('img', 1, 0, x'FFD8', NULL)")
+            connection.commit()
+            migrate(connection, root)
+            migrate(connection, root)
+            product = connection.execute("SELECT * FROM products").fetchone()
+            self.assertEqual((product["sku"], product["description"], product["woo_id"]), ("PK-1", "Detalle anterior", 21))
+            self.assertEqual(product["revision"], 2)
+            self.assertEqual(connection.execute("SELECT content FROM photos").fetchone()[0], b"\xff\xd8")
+            self.assertEqual(connection.execute("SELECT count(*) FROM product_catalog").fetchone()[0], 1)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 2)
+
     def test_upload_retry_and_stock_selection(self):
         with TemporaryDirectory() as directory, patch.dict(os.environ, {
             "ALMACEN_SECRET_KEY": "a" * 40,
@@ -41,7 +64,18 @@ class CatalogTest(unittest.TestCase):
             with client.session_transaction() as session:
                 csrf = session.setdefault("csrf", "test-token")
             self.assertEqual(client.post("/productos/nuevo", data={"name": "Polo"}).status_code, 400)
-            data = {"csrf": csrf, "name": "Polo lavanda", "price": "34,90", "stock": "5", "size": "6"}
+            for kind, name, detail in (
+                ("category", "Ropa bebé", ""), ("tag", "Verano", ""),
+                ("attribute", "Material", "Algodón\nLino"), ("template", "Polo", "{producto} de {material} · {sku}"),
+            ):
+                response = client.post(f"/catalogo/{kind}", data={"csrf": csrf, "name": name, "detail": detail})
+                self.assertEqual(response.status_code, 302)
+            data = {
+                "csrf": csrf, "name": "Polo lavanda", "price": "34,90", "stock": "5", "size": "6",
+                "categories": "2", "tags": "3", "attribute_4": "Algodón", "template": "5",
+                "template_material": "algodón", "promo_enabled": "1",
+                "promo_qty_0": "3", "promo_total_0": "70", "promo_qty_1": "6", "promo_total_1": "120",
+            }
             photos = []
             for color in ("purple", "white"):
                 picture = io.BytesIO()
@@ -62,6 +96,7 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(client.post(path, data={**data, "revision": 1}).status_code, 400)
 
             media = {}
+            terms = {}
             remote = {}
             writes = []
 
@@ -81,6 +116,15 @@ class CatalogTest(unittest.TestCase):
                         answer = [media[key]] if key in media else []
                     else:
                         answer = {"id": int(route.rsplit("/", 1)[1])}
+                elif route in {"wc/v3/products/categories", "wc/v3/products/tags"}:
+                    self.assertEqual(kwargs["auth"], ("wc-key", "wc-secret"))
+                    if method == "POST":
+                        term = {**kwargs["json"], "id": len(terms) + 71}
+                        terms[(route, term["slug"])] = term
+                        answer = term
+                    else:
+                        key = (route, kwargs["params"]["slug"])
+                        answer = [terms[key]] if key in terms else []
                 else:
                     self.assertEqual(kwargs["auth"], ("wc-key", "wc-secret"))
                     if method == "POST":
@@ -88,8 +132,11 @@ class CatalogTest(unittest.TestCase):
                         remote.update(kwargs["json"], id=42)
                         raise requests.Timeout()
                     if method == "PUT":
-                        writes.append(kwargs["json"])
-                        remote.update(kwargs["json"])
+                        payload = kwargs["json"]
+                        writes.append(payload)
+                        meta = {entry["key"]: entry for entry in remote["meta_data"]}
+                        meta.update({entry["key"]: entry for entry in payload.get("meta_data", [])})
+                        remote.update(payload, meta_data=list(meta.values()))
                         answer = remote
                     elif route == "wc/v3/products":
                         answer = [remote] if remote else []
@@ -104,19 +151,30 @@ class CatalogTest(unittest.TestCase):
                 client.post(path + "/enviar", data=send)
                 self.assertIn(b"Error de env", client.get(path).data)
                 client.post(path + "/enviar", data=send)
-                self.assertIn(b"Producto #42", client.get(path).data)
+                self.assertIn(b"post=42", client.get(path).data)
                 self.assertEqual(len(media), 2)
+                self.assertEqual(len(terms), 2)
                 self.assertEqual(writes[0]["status"], "draft")
                 self.assertEqual(writes[0]["regular_price"], "34.90")
                 self.assertEqual(writes[0]["stock_quantity"], 5)
+                self.assertEqual(writes[0]["categories"], [{"id": 71}])
+                self.assertEqual(writes[0]["tags"], [{"id": 72}])
+                self.assertIn("Polo lavanda de algodón · PK-", writes[0]["description"])
+                self.assertIn({"name": "Material", "options": ["Algodón"], "visible": True, "variation": False},
+                              writes[0]["attributes"])
                 self.assertEqual(list(media)[0], "sysalmacen-" + photo_ids[1].decode())
                 self.assertNotIn("stock_quantity", writes[1])
                 self.assertNotIn("status", writes[1])
                 client.post(path + "/enviar", data={**send, "send_stock": "1"})
                 self.assertEqual(writes[2]["stock_quantity"], 5)
+                remote["categories"].append({"id": 91})
+                client.post(path, data={**data, "revision": 2, "categories": ""})
+                client.post(path + "/enviar", data={**send, "revision": 3})
+                self.assertEqual(writes[3]["categories"], [{"id": 91}])
 
             backup = Path(directory) / "copia.sqlite3"
             self.assertEqual(runner.invoke(args=["respaldo", str(backup)]).exit_code, 0)
             with sqlite3.connect(backup) as connection:
                 self.assertEqual(connection.execute("SELECT count(*) FROM photos").fetchone()[0], 2)
+                self.assertIn('"total": 12000', connection.execute("SELECT promotion FROM product_settings").fetchone()[0])
             connection.close()

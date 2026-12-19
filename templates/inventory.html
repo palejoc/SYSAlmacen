@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "components.html" import icon, product_table %}
+{% block title %}Productos{% endblock %}
+{% block body %}
+<div class="page-heading">
+  <div><h1>Productos</h1><p>{{ total }} {{ 'producto' if total == 1 else 'productos' }}</p></div>
+</div>
+<section class="panel catalog" aria-label="Inventario">
+  <div class="catalog-head">
+    <form method="get" action="{{ url_for('inventory') }}" class="filters">
+      <input type="search" name="q" value="{{ query }}" maxlength="120" aria-label="Buscar productos" placeholder="Nombre, SKU, categoría…">
+      <select name="estado" aria-label="Filtrar productos">
+        <option value="">Todos</option>
+        <option value="pendientes" {{ 'selected' if filter_by == 'pendientes' }}>Pendientes de envío</option>
+        <option value="sin-stock" {{ 'selected' if filter_by == 'sin-stock' }}>Sin stock</option>
+      </select>
+      <button class="button secondary">{{ icon('search') }} Buscar</button>
+    </form>
+  </div>
+  {% if products %}
+  {{ product_table(products, currency) }}
+  {% if pages > 1 %}
+  <nav class="pagination" aria-label="Paginación">
+    {% if page > 1 %}<a href="{{ url_for('inventory', q=query, estado=filter_by, pagina=page-1) }}">Anterior</a>{% endif %}
+    <span>Página {{ page }} de {{ pages }}</span>
+    {% if page < pages %}<a href="{{ url_for('inventory', q=query, estado=filter_by, pagina=page+1) }}">Siguiente</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% elif query or filter_by %}
+    <div class="inline-empty">{{ icon('search') }} No encontramos productos. <a href="{{ url_for('inventory') }}">Quitar filtros</a></div>
+  {% else %}
+    <div class="inline-empty">{{ icon('box-seam') }} Tu inventario está vacío. <a href="{{ url_for('editor') }}">Registrar producto</a></div>
+  {% endif %}
+</section>
+{% endblock %}

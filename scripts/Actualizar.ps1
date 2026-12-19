@@ -20,6 +20,8 @@ try {
         & (Join-Path $PSScriptRoot 'Preparar.ps1')
         & $python -m pip check
         if ($LASTEXITCODE -ne 0) { throw 'Hay dependencias incompatibles.' }
+        & $python -m flask --app app actualizar-bd
+        if ($LASTEXITCODE -ne 0) { throw 'Fallo la actualizacion de la base de datos.' }
     } catch {
         Write-Warning "La tarea sigue detenida. Respaldo disponible en $backup."
         throw

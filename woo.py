@@ -1,6 +1,11 @@
+import re
+import unicodedata
+from hashlib import sha256
+from html import unescape
 from urllib.parse import urlsplit
 
 import requests
+from catalog import entry_key
 
 
 class WooError(Exception):
@@ -79,6 +84,21 @@ class Woo:
             data={"slug": slug},
         )
         return self.id_from(result)
+
+    def term_id(self, kind, name):
+        text = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+        slug = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+        if not slug:
+            slug = "sysalmacen-" + sha256(entry_key(name).encode()).hexdigest()[:16]
+        path = f"wc/v3/products/{kind}"
+        matches = self.request("GET", path, params={"slug": slug})
+        if not isinstance(matches, list) or len(matches) > 1:
+            raise WooError("WooCommerce devolvió un resultado inesperado al buscar una categoría o etiqueta.")
+        if matches:
+            if entry_key(unescape(matches[0].get("name", ""))) != entry_key(name):
+                raise WooError(f"El identificador «{slug}» ya pertenece a otro nombre en WooCommerce.")
+            return self.id_from(matches[0])
+        return self.id_from(self.request("POST", path, json={"name": name, "slug": slug}))
 
     @staticmethod
     def id_from(result):

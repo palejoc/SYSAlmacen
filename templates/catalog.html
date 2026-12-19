@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "components.html" import icon %}
+{% block title %}{{ labels[0] }}{% endblock %}
+{% block body %}
+<div class="page-heading"><div><h1>{{ labels[0] }}</h1>
+  <p>{% if kind == 'category' %}Se crean o reutilizan en WooCommerce al enviar un producto.
+  {% elif kind == 'attribute' %}Agrega los atributos que completarás en las fichas de producto.
+  {% elif kind == 'tag' %}Se envían con el producto a WooCommerce.
+  {% else %}Escribe un texto base con campos que puedas completar desde cada ficha.{% endif %}</p>
+</div></div>
+{% if error %}<div class="notice error" role="alert" data-alert="error">{{ error }}</div>{% endif %}
+<div class="catalog-layout">
+  <form method="post" class="panel form-panel catalog-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2>{{ icon(labels[2]) }} Agregar {{ labels[1] | lower }}</h2>
+    <label>Nombre <input name="name" maxlength="80" value="{{ values.get('name', '') }}" required></label>
+    {% if kind == 'attribute' %}
+    <label>Valores sugeridos <textarea name="detail" rows="4" placeholder="Algodón&#10;Lino&#10;Poliéster">{{ values.get('detail', '') }}</textarea></label>
+    <p class="hint">Escribe un valor por línea. Déjalo vacío para permitir texto libre.</p>
+    {% elif kind == 'template' %}
+    <label>Texto de la plantilla <textarea name="detail" rows="7" maxlength="3000" required placeholder="{producto} de Pimienta Kids.&#10;Material: {material}">{{ values.get('detail', '') }}</textarea></label>
+    <p class="hint">Se completan automáticamente <code>{producto}</code>, <code>{sku}</code>, <code>{talla}</code>, <code>{color}</code>, <code>{categoria}</code> y <code>{precio}</code>. Una variable como <code>{material}</code> crea un campo para completar en la ficha.</p>
+    <label class="inline-check"><input name="default" type="checkbox" value="1" {{ 'checked' if values.get('default') }}> Usar por defecto en productos nuevos</label>
+    {% endif %}
+    <button class="button primary">{{ icon('save') }} Guardar</button>
+  </form>
+  <section class="panel catalog">
+    <div class="catalog-head"><h2>Registros</h2><span class="count">{{ entries|length }}</span></div>
+    {% if entries %}
+    <ul class="entry-list">
+    {% for entry in entries %}
+      <li>
+        <strong>{{ entry.name }}</strong>
+        {% if entry.is_default %}<span class="pill good">Predeterminada</span>{% endif %}
+        {% if entry.detail %}<p>{{ entry.detail }}</p>{% endif %}
+        {% if kind == 'template' and not entry.is_default %}
+        <form method="post" class="make-default">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="action" value="default">
+          <input type="hidden" name="template_id" value="{{ entry.id }}">
+          <button class="button secondary">{{ icon('check2-circle') }} Usar por defecto</button>
+        </form>
+        {% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+    {% else %}<div class="inline-empty">Todavía no hay registros.</div>{% endif %}
+  </section>
+</div>
+{% endblock %}

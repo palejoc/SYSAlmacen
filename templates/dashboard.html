@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "components.html" import icon, product_table %}
+{% block title %}Panel{% endblock %}
+{% block body %}
+<div class="dashboard-hero">
+  <div><h1>Almacén Pimienta Kids</h1><p>Revisa el inventario y las fichas listas para la tienda.</p></div>
+  <a class="button" href="{{ url_for('editor') }}">{{ icon('plus-lg') }} Registrar producto</a>
+</div>
+<section class="metrics" aria-label="Resumen del inventario">
+  <a href="{{ url_for('inventory') }}"><span>{{ icon('box-seam') }} Productos</span><strong>{{ summary.products }}</strong></a>
+  <a href="{{ url_for('inventory') }}"><span>{{ icon('collection') }} Unidades</span><strong>{{ summary.units }}</strong></a>
+  <a href="{{ url_for('inventory', estado='pendientes') }}"><span>{{ icon('cloud-arrow-up') }} Pendientes de envío</span><strong>{{ summary.products - summary.synced }}</strong></a>
+  <a href="{{ url_for('inventory', estado='sin-stock') }}"><span>{{ icon('exclamation-circle') }} Sin stock</span><strong>{{ summary.out_of_stock }}</strong></a>
+</section>
+<section class="panel catalog" aria-labelledby="gallery-heading">
+  <div class="catalog-head"><h2 id="gallery-heading">{{ icon('images') }} Fotos recientes</h2></div>
+  {% if gallery %}
+  <div class="dashboard-gallery">
+    {% for item in gallery %}
+    <a href="{{ url_for('editor', product_id=item.id) }}">
+      <img src="{{ url_for('photo', photo_id=item.cover) }}" alt="" loading="lazy">
+      <span><strong>{{ item.name }}</strong><small>{{ currency }} {{ item.price_cents | money }}</small></span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="inline-empty">{{ icon('images') }} Las portadas aparecerán al guardar productos con fotos.</div>
+  {% endif %}
+</section>
+<section class="panel catalog" aria-labelledby="recent-heading">
+  <div class="catalog-head"><h2 id="recent-heading">{{ icon('box-seam') }} Últimos productos</h2>
+    <a class="button secondary" href="{{ url_for('inventory') }}">Ver inventario {{ icon('chevron-right') }}</a>
+  </div>
+  {% if recent %}{{ product_table(recent, currency) }}
+  {% else %}<div class="inline-empty">{{ icon('box-seam') }} Todavía no hay productos registrados.</div>{% endif %}
+</section>
+{% endblock %}

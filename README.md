@@ -1,10 +1,26 @@
 # SYSAlmacen · Pimienta Kids
 
-Almacén web en español para registrar productos con precio, stock local, SKU aleatorio único, talla, color, categoría interna y hasta ocho fotos. Guarda cada talla o color con stock propio como un producto simple. Puedes elegir la portada al editar. Las fotos se optimizan como JPG y se guardan en SQLite junto con el inventario.
+Almacén web en español para registrar productos con precio, stock local, SKU aleatorio único, talla, color, categorías, atributos, etiquetas y hasta ocho fotos. Guarda cada talla o color con stock propio como un producto simple. El panel incluye fotos recientes, estado de sincronización y acceso a los registros del catálogo.
 
-**Enviar a WooCommerce** crea un borrador con precio regular, descripción, talla, color, stock inicial, portada y galería. Los envíos posteriores actualizan la misma ficha y conservan su estado de publicación. Marca **Enviar también el stock** cuando quieras reemplazar la cantidad remota con el stock local.
+**Enviar a WooCommerce** crea un borrador con precio regular, descripción, categorías, etiquetas, atributos, stock inicial, portada y galería. Reutiliza categorías y etiquetas con el mismo identificador y nombre en WooCommerce y las crea cuando faltan. Los atributos se envían como atributos visibles del producto simple. Los envíos posteriores actualizan la misma ficha y conservan su estado de publicación. Marca **Enviar también el stock** cuando quieras reemplazar la cantidad remota con el stock local.
 
-Los pedidos, ajustes y devoluciones hechos en WooCommerce se gestionan allí. Concilia las unidades locales con las ventas de la tienda antes de marcarlas para envío. Las categorías comerciales se asignan en WooCommerce.
+Los pedidos, ajustes y devoluciones hechos en WooCommerce se gestionan allí. Concilia las unidades locales con las ventas de la tienda antes de marcarlas para envío.
+
+## Catálogo, descripciones y packs
+
+- Crea categorías, atributos y etiquetas desde el menú Catálogo. Al registrar el producto, marca las categorías y etiquetas y completa los atributos aplicables. Si creas una opción en otra pestaña, pulsa **Actualizar opciones** para cargarla sin perder el formulario.
+- En **Plantillas**, escribe un texto con variables, por ejemplo `{producto} de Pimienta Kids. Material: {material}.`. La ficha toma el nombre del producto y muestra un campo para que completes el material. La vista previa se actualiza mientras escribes. Puedes usar una plantilla predeterminada o elegir escribir la descripción manualmente.
+- En **Promoción por cantidad**, marca **Registrar precios por pack** y escribe las unidades y el precio total de hasta dos packs, por ejemplo 3 por S/ 50 y 6 por S/ 90. Esos precios quedan registrados en SYSAlmacen. Para cobrarlos en el carrito, configura en WooCommerce la extensión de descuentos por cantidad y comprueba el total del carrito para cada cantidad. [Dynamic Pricing para WooCommerce](https://woocommerce.com/document/woocommerce-dynamic-pricing/)
+
+## Base de datos
+
+SQLite guarda el usuario, los productos, las fotos JPG y los datos del catálogo en `data/almacen.sqlite3`. Si configuras `ALMACEN_DATA_DIR`, el archivo queda en ese directorio. El esquema inicial está en `schema.sql` y las actualizaciones están en `migrations/`. SYSAlmacen crea y actualiza el esquema al iniciar. La migración convierte las categorías antiguas en registros del catálogo y mantiene las fichas y fotos existentes.
+
+Puedes ejecutar la migración y consultar la versión desde PowerShell:
+
+```powershell
+& .\.venv\Scripts\python.exe -m flask --app app actualizar-bd
+```
 
 ## Primera instalación en Windows
 
