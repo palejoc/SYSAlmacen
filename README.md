@@ -14,13 +14,71 @@ Los pedidos, ajustes y devoluciones hechos en WooCommerce se gestionan allí. Co
 
 ## Base de datos
 
-SQLite guarda el usuario, los productos, las fotos JPG y los datos del catálogo en `data/almacen.sqlite3`. Si configuras `ALMACEN_DATA_DIR`, el archivo queda en ese directorio. El esquema inicial está en `schema.sql` y las actualizaciones están en `migrations/`. SYSAlmacen crea y actualiza el esquema al iniciar. La migración convierte las categorías antiguas en registros del catálogo y mantiene las fichas y fotos existentes.
+SYSAlmacen puede usar MySQL o SQLite. En producción puedes crear el esquema independiente `sysalmacen` en el mismo servidor que SYSCRM y SYSFOOD y usar una cuenta limitada a esa base. Los productos, fotos JPG, usuarios, atributos, plantillas, promociones y referencias de WooCommerce se guardan en el motor elegido. Las instalaciones existentes siguen usando SQLite hasta que configures `ALMACEN_DB_DRIVER=mysql`.
 
-Puedes ejecutar la migración y consultar la versión desde PowerShell:
+Si usas SQLite, la base está en `data/almacen.sqlite3` o en el directorio configurado mediante `ALMACEN_DATA_DIR`. El esquema inicial está en `schema.sql` y las actualizaciones están en `migrations/`. SYSAlmacen lo crea y actualiza al iniciar.
+
+Para consultar la versión del esquema desde PowerShell:
 
 ```powershell
 & .\.venv\Scripts\python.exe -m flask --app app actualizar-bd
 ```
+
+### Usar MySQL en Windows
+
+Ejecuta desde `C:\SYSAlmacen` en PowerShell. El ejemplo usa el nombre de servicio `MySQL97`. `mysql.exe` pide la contraseña del administrador de la base. Guarda la contraseña generada para `sysalmacen_app` que MySQL muestra al crear la cuenta. Si la cuenta ya existe, se conserva su contraseña. [Creación de cuentas MySQL](https://dev.mysql.com/doc/refman/9.7/en/create-user.html)
+
+```powershell
+Set-Location C:\SYSAlmacen
+git pull --ff-only origin main
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preparar.ps1
+$servicioMySQL = (Get-CimInstance Win32_Service -Filter "Name='MySQL97'").PathName
+if ($servicioMySQL -notmatch '^\s*"?(.+?\\mysqld\.exe)(?:"|\s|$)') {
+    throw 'Localiza mysql.exe en la carpeta bin de MySQL.'
+}
+$clienteMySQL = Join-Path (Split-Path -Parent $Matches[1]) 'mysql.exe'
+Get-Content -LiteralPath .\mysql\crear-base.sql |
+    & $clienteMySQL --batch -u root -p
+if ($LASTEXITCODE -ne 0) { throw 'Falló la creación de la base sysalmacen.' }
+```
+
+Para trasladar una instalación existente, detén el almacén y haz una copia SQLite antes de cambiar el motor. Si usas el servicio de Windows, ejecuta los comandos como administrador:
+
+```powershell
+Stop-Service SYSAlmacen
+$python = '.\.venv\Scripts\python.exe'
+$fecha = Get-Date -Format 'yyyyMMdd-HHmmss'
+$copia = "C:\SYSAlmacen-respaldos\antes-mysql-$fecha.sqlite3"
+& $python -m flask --app app respaldo $copia
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo respaldar SQLite.' }
+notepad.exe .env
+```
+
+Actualiza estas variables en `.env` y guarda. Conserva `ALMACEN_SECRET_KEY`, los ajustes HTTPS y las credenciales de WooCommerce.
+
+```dotenv
+ALMACEN_DB_DRIVER=mysql
+ALMACEN_DB_HOST=127.0.0.1
+ALMACEN_DB_PORT=3306
+ALMACEN_DB_NAME=sysalmacen
+ALMACEN_DB_USER=sysalmacen_app
+ALMACEN_DB_PASSWORD='PEGA_LA_CONTRASEÑA_GENERADA'
+```
+
+Con la base de destino vacía, importa el respaldo y arranca:
+
+```powershell
+& $python -m flask --app app actualizar-bd
+if ($LASTEXITCODE -ne 0) { throw 'MySQL de SYSAlmacen no está listo.' }
+& $python -m flask --app app migrar-sqlite $copia
+if ($LASTEXITCODE -ne 0) { throw 'Falló la importación.' }
+Start-Service SYSAlmacen
+Invoke-RestMethod 'http://127.0.0.1:8002/health'
+```
+
+La importación copia los registros en una sola transacción y conserva los IDs y los vínculos con WooCommerce. La base de origen y su respaldo quedan disponibles. Si el destino ya tiene registros, el comando se detiene. Para una instalación nueva sin datos previos, ejecuta `crear-admin` en lugar de `migrar-sqlite`. Si MySQL sigue iniciándose cuando arranca Windows, el almacén responde con HTTP 503 mientras espera la base y recupera el acceso cuando MySQL está disponible.
+
+El comando `respaldo` en modo MySQL crea una copia consistente en formato SQLite. Puedes restaurarla con `migrar-sqlite` en un esquema MySQL vacío. Para volver al estado anterior al cambio, detén el servicio, configura `ALMACEN_DB_DRIVER=sqlite` y apunta a la ubicación SQLite original. Las operaciones posteriores al cambio quedan en MySQL.
 
 ## Primera instalación en Windows
 

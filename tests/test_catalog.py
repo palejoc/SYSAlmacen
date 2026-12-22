@@ -39,6 +39,7 @@ class CatalogTest(unittest.TestCase):
         with TemporaryDirectory() as directory, patch.dict(os.environ, {
             "ALMACEN_SECRET_KEY": "a" * 40,
             "ALMACEN_DATA_DIR": directory,
+            "ALMACEN_DB_DRIVER": "sqlite",
             "ALMACEN_HTTPS": "0",
             "ALMACEN_TRUSTED_HOSTS": "localhost",
             "WOO_URL": "https://tienda.example",

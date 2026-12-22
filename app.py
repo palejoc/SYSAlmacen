@@ -11,6 +11,7 @@ from time import monotonic
 from uuid import uuid4
 
 import click
+import pymysql
 from dotenv import load_dotenv
 from flask import (
     Flask, abort, flash, g, redirect, render_template, request,
@@ -21,6 +22,7 @@ from PIL import Image, ImageOps
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import catalog
+import database
 from woo import Woo, WooError
 
 ROOT = Path(__file__).resolve().parent
@@ -30,8 +32,12 @@ if len(SECRET_KEY) < 32:
     raise RuntimeError("Configura ALMACEN_SECRET_KEY con al menos 32 caracteres en .env.")
 
 DATA_DIR = ROOT / os.getenv("ALMACEN_DATA_DIR", "data")
-DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB = DATA_DIR / "almacen.sqlite3"
+DB_DRIVER = os.getenv("ALMACEN_DB_DRIVER", "sqlite").strip().lower()
+if DB_DRIVER not in {"sqlite", "mysql"}:
+    raise RuntimeError("ALMACEN_DB_DRIVER debe ser sqlite o mysql.")
+if DB_DRIVER == "mysql" and not os.getenv("ALMACEN_DB_PASSWORD"):
+    raise RuntimeError("Configura ALMACEN_DB_PASSWORD en .env para usar MySQL.")
 MAX_PHOTOS = 8
 IMAGE_LIMIT = 8 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 36_000_000
@@ -58,15 +64,14 @@ FIELDS = ("name", "price_cents", "stock", "category", "size", "color", "descript
 
 
 def connect():
-    connection = sqlite3.connect(DB)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+    return database.MySQLConnection() if DB_DRIVER == "mysql" else database.sqlite_connection(DB)
 
 
-with closing(connect()) as connection:
-    connection.execute("PRAGMA journal_mode = WAL")
-    catalog.migrate(connection, ROOT)
+if DB_DRIVER == "sqlite":
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with closing(connect()) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        catalog.migrate(connection, ROOT)
 
 
 def db():
@@ -127,8 +132,21 @@ def upload_limit(error):
 
 @app.get("/health")
 def health():
-    db().execute("SELECT id FROM admin LIMIT 1").fetchone()
+    try:
+        if DB_DRIVER == "mysql":
+            database.mysql_schema(db())
+        db().execute("SELECT id FROM admin LIMIT 1").fetchone()
+    except (pymysql.Error, ValueError) as error:
+        app.logger.warning("MySQL no disponible para el chequeo de salud (%s).", error.args[0])
+        return {"service": "sysalmacen", "status": "unavailable"}, 503
     return {"service": "sysalmacen", "status": "ok"}
+
+
+@app.errorhandler(pymysql.OperationalError)
+@app.errorhandler(pymysql.InterfaceError)
+def mysql_unavailable(error):
+    app.logger.warning("No se pudo acceder a MySQL de SYSAlmacen (%s).", error.args[0])
+    return render_template("error.html", message="La base de datos no está disponible. Intenta nuevamente."), 503
 
 
 @app.route("/entrar", methods=["GET", "POST"])
@@ -201,14 +219,16 @@ def inventory():
     terms = ["1 = 1"]
     args = []
     if query:
-        terms.append("instr(lower(name || ' ' || sku || ' ' || category || ' ' || size || ' ' || color), lower(?)) > 0")
+        fields = ("concat_ws(' ', name, sku, category, size, color)" if DB_DRIVER == "mysql"
+                  else "name || ' ' || sku || ' ' || category || ' ' || size || ' ' || color")
+        terms.append(f"instr(lower({fields}), lower(?)) > 0")
         args.append(query)
     if filter_by == "pendientes":
         terms.append("(synced_revision IS NULL OR synced_revision <> revision OR sync_error IS NOT NULL)")
     if filter_by == "sin-stock":
         terms.append("stock = 0")
     condition = " AND ".join(terms)
-    total = db().execute(f"SELECT count(*) FROM products WHERE {condition}", args).fetchone()[0]
+    total = db().execute(f"SELECT count(*) AS total FROM products WHERE {condition}", args).fetchone()["total"]
     pages = max(1, (total + 23) // 24)
     page = max(1, min(page, pages))
     products = db().execute(
@@ -242,7 +262,7 @@ def catalog_entries(kind):
                 catalog.save_entry(db(), kind, request.form)
                 flash(f"{catalog.KINDS[kind][1]} guardada." if kind != "attribute" else "Atributo guardado.")
             return redirect(url_for("catalog_entries", kind=kind))
-        except sqlite3.IntegrityError:
+        except database.INTEGRITY_ERRORS:
             error = "Ya existe un registro con ese nombre."
         except ValueError as exception:
             error = str(exception)
@@ -527,7 +547,9 @@ def create_admin(username, password):
     try:
         with db() as connection:
             connection.execute("INSERT INTO admin VALUES (1, ?, ?)", (username, generate_password_hash(password)))
-    except sqlite3.IntegrityError:
+            if DB_DRIVER == "mysql" and not connection.execute("SELECT 1 FROM catalog_entries LIMIT 1").fetchone():
+                catalog.seed_template(connection)
+    except database.INTEGRITY_ERRORS:
         raise click.ClickException("La cuenta administradora ya existe.") from None
     click.echo(f"Cuenta creada: {username}")
 
@@ -545,8 +567,25 @@ def check_woo():
 
 @app.cli.command("actualizar-bd")
 def upgrade_database():
-    version = db().execute("PRAGMA user_version").fetchone()[0]
-    click.echo(f"Base de datos de SYSAlmacen lista. Esquema {version}.")
+    try:
+        version = (database.mysql_schema(db()) if DB_DRIVER == "mysql"
+                   else db().execute("PRAGMA user_version").fetchone()[0])
+    except (pymysql.Error, ValueError) as error:
+        raise click.ClickException(str(error)) from None
+    click.echo(f"Base de datos de SYSAlmacen lista ({DB_DRIVER}). Esquema {version}.")
+
+
+@app.cli.command("migrar-sqlite")
+@click.argument("source", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def migrate_sqlite(source):
+    if DB_DRIVER != "mysql":
+        raise click.ClickException("Configura ALMACEN_DB_DRIVER=mysql antes de importar.")
+    try:
+        counts = database.import_sqlite(source, db())
+    except (sqlite3.Error, pymysql.Error, ValueError) as error:
+        raise click.ClickException(str(error)) from None
+    for table, count in counts.items():
+        click.echo(f"{table}: {count}")
 
 
 @app.cli.command("respaldo")
@@ -559,11 +598,14 @@ def backup(target):
     except FileExistsError:
         raise click.ClickException("El archivo de destino ya existe.") from None
     try:
-        with closing(sqlite3.connect(target)) as destination:
-            db().backup(destination)
-    except sqlite3.Error:
+        if DB_DRIVER == "mysql":
+            database.backup_mysql(db(), target)
+        else:
+            with closing(database.sqlite_connection(target)) as destination:
+                db().backup(destination)
+    except (sqlite3.Error, pymysql.Error, ValueError, OSError) as error:
         target.unlink(missing_ok=True)
-        raise
+        raise click.ClickException(str(error)) from None
     click.echo(str(target.resolve()))
 
 

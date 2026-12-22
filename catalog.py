@@ -41,17 +41,21 @@ def migrate(connection, root: Path):
             """UPDATE products SET revision = revision + 1
                WHERE woo_id IS NOT NULL AND id IN (SELECT product_id FROM product_catalog)"""
         )
-        connection.execute(
-            """INSERT INTO catalog_entries (kind, name, key, detail, is_default)
-               VALUES ('template', 'Descripción de ropa', 'descripción de ropa', ?, 1)""",
-            ("Descubre {producto} de Pimienta Kids.\n\n{detalle}\n{cuidados}",),
-        )
+        seed_template(connection)
         connection.execute("PRAGMA user_version = 2")
+
+
+def seed_template(connection):
+    connection.execute(
+        """INSERT INTO catalog_entries (kind, name, `key`, detail, is_default)
+           VALUES ('template', 'Descripción de ropa', 'descripción de ropa', ?, 1)""",
+        ("Descubre {producto} de Pimienta Kids.\n\n{detalle}\n{cuidados}",),
+    )
 
 
 def groups(connection):
     result = {kind: [] for kind in KINDS}
-    for row in connection.execute("SELECT * FROM catalog_entries ORDER BY name COLLATE NOCASE"):
+    for row in connection.execute("SELECT * FROM catalog_entries ORDER BY LOWER(name), id"):
         entry = dict(row)
         if entry["kind"] == "template":
             entry["variables"] = custom_variables(entry["detail"])
@@ -92,7 +96,7 @@ def save_entry(connection, kind, form):
         if is_default:
             connection.execute("UPDATE catalog_entries SET is_default = 0 WHERE kind = 'template'")
         connection.execute(
-            "INSERT INTO catalog_entries (kind, name, key, detail, is_default) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO catalog_entries (kind, name, `key`, detail, is_default) VALUES (?, ?, ?, ?, ?)",
             (kind, name, entry_key(name), detail, is_default),
         )
 
@@ -101,7 +105,7 @@ def selections(connection, product_id):
     rows = connection.execute(
         """SELECT catalog_entries.*, product_catalog.value FROM product_catalog
            JOIN catalog_entries ON catalog_entries.id = product_catalog.entry_id
-           WHERE product_id = ? ORDER BY catalog_entries.name COLLATE NOCASE""", (product_id,),
+           WHERE product_id = ? ORDER BY LOWER(catalog_entries.name), catalog_entries.id""", (product_id,),
     ).fetchall()
     return {kind: [row for row in rows if row["kind"] == kind] for kind in ("category", "tag", "attribute")}
 
@@ -161,9 +165,8 @@ def save_product_details(connection, product_id, categories, tags, attributes, t
     rows = [(product_id, item["id"], "") for item in categories + tags]
     rows.extend((product_id, entry_id, value) for entry_id, value in attributes.items())
     connection.executemany("INSERT INTO product_catalog VALUES (?, ?, ?)", rows)
+    connection.execute("DELETE FROM product_settings WHERE product_id = ?", (product_id,))
     connection.execute(
-        """INSERT INTO product_settings VALUES (?, ?, ?, ?)
-           ON CONFLICT(product_id) DO UPDATE SET template_id = excluded.template_id,
-               template_inputs = excluded.template_inputs, promotion = excluded.promotion""",
+        "INSERT INTO product_settings VALUES (?, ?, ?, ?)",
         (product_id, template["id"] if template else None, json.dumps(inputs), json.dumps(promotion)),
     )
