@@ -9,8 +9,15 @@ Los pedidos, ajustes y devoluciones hechos en WooCommerce se gestionan allí. Co
 ## Catálogo, descripciones y packs
 
 - Crea categorías, atributos y etiquetas desde el menú Catálogo. Al registrar el producto, marca las categorías y etiquetas y completa los atributos aplicables. Si creas una opción en otra pestaña, pulsa **Actualizar opciones** para cargarla sin perder el formulario.
-- En **Plantillas**, escribe un texto con variables, por ejemplo `{producto} de Pimienta Kids. Material: {material}.`. La ficha toma el nombre del producto y muestra un campo para que completes el material. La vista previa se actualiza mientras escribes. Puedes usar una plantilla predeterminada o elegir escribir la descripción manualmente.
-- En **Promoción por cantidad**, marca **Registrar precios por pack** y escribe las unidades y el precio total de hasta dos packs, por ejemplo 3 por S/ 50 y 6 por S/ 90. Esos precios quedan registrados en SYSAlmacen. Para cobrarlos en el carrito, configura en WooCommerce la extensión de descuentos por cantidad y comprueba el total del carrito para cada cantidad. [Dynamic Pricing para WooCommerce](https://woocommerce.com/document/woocommerce-dynamic-pricing/)
+- En **Plantillas**, puedes crear, editar, eliminar y elegir una predeterminada. Escribe un texto con variables como `{producto} de Pimienta Kids. Material: {material}.`. La ficha toma el nombre y solicita el material. Los botones insertan imágenes y enlaces HTTPS, y reproducen archivos de video directos como MP4 o WebM. Las URL de páginas de video se guardan como enlaces. El HTML se filtra al guardar, mostrar y enviar a WooCommerce. WordPress puede aplicar su propio filtro al publicar. Editar una plantilla aplica el texto nuevo al volver a guardar la ficha. Eliminarla conserva la descripción de los productos que la usaban.
+- En **Promoción por cantidad**, marca **Registrar precios por pack** y usa **Agregar pack** para cargar hasta 20 tramos. Escribe el precio total, por ejemplo 3 por S/ 50 y 6 por S/ 90. Para cobrar esos precios en el carrito, configura la regla de cantidad en WooCommerce. [Dynamic Pricing para WooCommerce](https://woocommerce.com/document/woocommerce-dynamic-pricing/)
+
+## Registro y control de inventario
+
+- **Duplicar ficha** copia los datos del producto, sus fotos y sus packs con un SKU nuevo y stock inicial en cero. En un alta, **Tallas y colores por lote** registra hasta 20 combinaciones con precio y stock propios. Las fichas quedan agrupadas en SYSAlmacen y cada una se envía como producto simple a WooCommerce, igual que el resto de los SKU.
+- Guarda la ubicación, el stock mínimo y el costo unitario por SKU. El filtro **Por reponer** muestra las fichas en el mínimo o por debajo. La ficha muestra el margen bruto por unidad y el panel suma el valor al costo de las unidades con costo registrado.
+- **Movimientos** permite registrar entradas, ventas, devoluciones y conteos. El conteo compara la cantidad física contra el saldo que viste al abrir el formulario y registra el ajuste. Cada movimiento conserva el saldo anterior, el saldo final, la fecha, el usuario y su motivo. Los cambios manuales de stock en la ficha también quedan en el historial.
+- En **Movimientos → Ventas de WooCommerce**, verifica primero el saldo base local y activa el descuento automático. El servicio consulta pedidos cada minuto con las credenciales REST de WooCommerce. Descuenta pedidos pagados desde la activación, en proceso o completados, para SKU vinculados a esa tienda. Cada línea se aplica una vez. Si faltan unidades, aparece en pendientes y se reintenta al recuperar stock. Las devoluciones se registran cuando las unidades regresan al almacén. [API de pedidos de WooCommerce](https://woocommerce.github.io/woocommerce-rest-api-docs/#orders)
 
 ## Base de datos
 
@@ -26,7 +33,7 @@ Para consultar la versión del esquema desde PowerShell:
 
 ### Usar MySQL en Windows
 
-Ejecuta desde `C:\SYSAlmacen` en PowerShell. El ejemplo usa el nombre de servicio `MySQL97`. `mysql.exe` pide la contraseña del administrador de la base. Guarda la contraseña generada para `sysalmacen_app` que MySQL muestra al crear la cuenta. Si la cuenta ya existe, se conserva su contraseña. [Creación de cuentas MySQL](https://dev.mysql.com/doc/refman/9.7/en/create-user.html)
+Ejecuta desde `C:\SYSAlmacen` en PowerShell. El ejemplo usa el nombre de servicio `MySQL97`. Para una base nueva, ejecuta primero `mysql/crear-base.sql` y luego `mysql/003_inventario.sql`. `mysql.exe` pide la contraseña del administrador de la base. Guarda la contraseña generada para `sysalmacen_app` que MySQL muestra al crear la cuenta. Si la cuenta ya existe, se conserva su contraseña. [Creación de cuentas MySQL](https://dev.mysql.com/doc/refman/9.7/en/create-user.html)
 
 ```powershell
 Set-Location C:\SYSAlmacen
@@ -40,6 +47,9 @@ $clienteMySQL = Join-Path (Split-Path -Parent $Matches[1]) 'mysql.exe'
 Get-Content -LiteralPath .\mysql\crear-base.sql |
     & $clienteMySQL --batch -u root -p
 if ($LASTEXITCODE -ne 0) { throw 'Falló la creación de la base sysalmacen.' }
+Get-Content -LiteralPath .\mysql\003_inventario.sql |
+    & $clienteMySQL --batch -u root -p
+if ($LASTEXITCODE -ne 0) { throw 'Falló la actualización del esquema.' }
 ```
 
 Para trasladar una instalación existente, detén el almacén y haz una copia SQLite antes de cambiar el motor. Si usas el servicio de Windows, ejecuta los comandos como administrador:
@@ -157,6 +167,8 @@ Invoke-RestMethod http://127.0.0.1:8002/health
 La tarea inicia la app al arrancar Windows con la cuenta `SYSTEM`. Si ya usas un gestor de servicios, registra el ejecutable `.venv\Scripts\python.exe` con la ruta absoluta a `app.py` y el directorio de trabajo del repositorio. Ejecuta una sola instancia de SYSAlmacen por base de datos.
 
 ## Actualizar desde GitHub
+
+Si SYSAlmacen ya está en MySQL, actualiza al **esquema 3** antes de reiniciar con el código nuevo. Haz un respaldo con el comando `respaldo` indicado más abajo. Desde Workbench como administrador, abre y ejecuta solo `mysql/003_inventario.sql`. Puedes comprobar la actualización con `SELECT version FROM sysalmacen.almacen_schema;`. Ejecuta `Preparar.ps1` para instalar las dependencias y `actualizar-bd` para comprobar que la aplicación reconoce el esquema 3. Después reinicia el servicio.
 
 Para instalaciones con la tarea `SYSAlmacen`, desde la carpeta del repositorio y PowerShell como administrador:
 

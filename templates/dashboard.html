@@ -11,6 +11,8 @@
   <a href="{{ url_for('inventory') }}"><span>{{ icon('collection') }} Unidades</span><strong>{{ summary.units }}</strong></a>
   <a href="{{ url_for('inventory', estado='pendientes') }}"><span>{{ icon('cloud-arrow-up') }} Pendientes de envío</span><strong>{{ summary.products - summary.synced }}</strong></a>
   <a href="{{ url_for('inventory', estado='sin-stock') }}"><span>{{ icon('exclamation-circle') }} Sin stock</span><strong>{{ summary.out_of_stock }}</strong></a>
+  <a href="{{ url_for('inventory', estado='reponer') }}"><span>{{ icon('exclamation-circle') }} Por reponer</span><strong>{{ summary.low }}</strong></a>
+  <a href="{{ url_for('inventory') }}"><span>{{ icon('tag') }} Inventario al costo</span><strong>{{ currency }} {{ summary.value|money }}</strong></a>
 </section>
 <section class="panel catalog" aria-labelledby="gallery-heading">
   <div class="catalog-head"><h2 id="gallery-heading">{{ icon('images') }} Fotos recientes</h2></div>

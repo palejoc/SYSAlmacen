@@ -70,6 +70,133 @@ if (alertMessage && window.Swal) {
   }
 }
 
+for (const section of document.querySelectorAll("[data-repeat]")) {
+  const list = section.querySelector("[data-rows]");
+  const add = section.querySelector("[data-add-row]");
+  add.addEventListener("click", () => {
+    if (list.children.length >= 20) return;
+    list.append(section.querySelector("template").content.cloneNode(true));
+    add.disabled = list.children.length >= 20;
+    list.lastElementChild.querySelector("input").focus();
+  });
+  list.addEventListener("click", (event) => {
+    const remove = event.target.closest("[data-remove-row]");
+    if (!remove) return;
+    remove.closest(".repeat-row").remove();
+    add.disabled = false;
+    add.focus();
+  });
+  add.disabled = list.children.length >= 20;
+}
+
+for (const confirmation of document.querySelectorAll("form[data-confirm]")) {
+  confirmation.addEventListener("submit", async (event) => {
+    if (confirmation.dataset.confirmed) return;
+    event.preventDefault();
+    const choice = window.Swal ? await Swal.fire({
+      title: confirmation.dataset.confirm, icon: "warning", showCancelButton: true,
+      confirmButtonText: "Eliminar", cancelButtonText: "Cancelar",
+    }) : {isConfirmed: window.confirm(confirmation.dataset.confirm)};
+    if (choice.isConfirmed) {
+      confirmation.dataset.confirmed = "1";
+      confirmation.requestSubmit(event.submitter);
+    }
+  });
+}
+
+function escapeHtml(text) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+async function showHtml(container, text, csrf) {
+  const version = String(Number(container.dataset.version || 0) + 1);
+  container.dataset.version = version;
+  const target = container.querySelector("[data-preview-content]");
+  try {
+    const payload = new URLSearchParams({csrf, html: text});
+    const response = await fetch(container.dataset.previewUrl, {method: "POST", body: payload});
+    if (!response.ok || response.redirected) throw new Error();
+    const result = await response.json();
+    if (container.dataset.version === version) target.innerHTML = result.html;
+  } catch {
+    if (container.dataset.version === version) target.textContent = "No se pudo cargar la vista previa.";
+  }
+}
+
+const templateEditor = document.querySelector("[data-template-editor]");
+if (templateEditor) {
+  const detail = templateEditor.elements.detail;
+  const preview = templateEditor.querySelector("[data-template-preview]");
+  const html = templateEditor.elements.html;
+  function updateTemplatePreview() {
+    preview.hidden = false;
+    if (html.checked) showHtml(preview, detail.value, templateEditor.elements.csrf.value);
+    else {
+      preview.dataset.version = String(Number(preview.dataset.version || 0) + 1);
+      preview.querySelector("[data-preview-content]").textContent = detail.value;
+    }
+  }
+  templateEditor.querySelector("[data-show-template-preview]").addEventListener("click", updateTemplatePreview);
+  for (const control of templateEditor.querySelectorAll("[data-insert-media]")) {
+    control.addEventListener("click", async () => {
+      if (!window.Swal) return;
+      const kind = control.dataset.insertMedia;
+      const names = {link: "Enlace", image: "Imagen", video: "Video"};
+      const response = await Swal.fire({
+        title: names[kind], input: "url", inputLabel: "URL HTTPS",
+        inputPlaceholder: "https://…", showCancelButton: true,
+        confirmButtonText: "Insertar", cancelButtonText: "Cancelar",
+        inputValidator: (value) => {
+          try {
+            if (new URL(value).protocol === "https:") return;
+          } catch {}
+          return "Ingresa una URL HTTPS válida.";
+        },
+      });
+      if (!response.isConfirmed) return;
+      const url = escapeHtml(new URL(response.value).href);
+      let markup = `<a href="${url}">${names[kind]}</a>`;
+      if (kind === "image") markup = `<img src="${url}" alt="Imagen del producto">`;
+      if (kind === "video" && /\.(mp4|webm|ogv)$/i.test(new URL(response.value).pathname)) {
+        markup = `<video src="${url}" controls></video>`;
+      }
+      if (!html.checked) {
+        detail.value = escapeHtml(detail.value).replaceAll("\n", "<br>\n");
+        detail.setSelectionRange(detail.value.length, detail.value.length);
+      }
+      html.checked = true;
+      detail.setRangeText(`\n${markup}\n`, detail.selectionStart, detail.selectionEnd, "end");
+      detail.focus();
+      updateTemplatePreview();
+    });
+  }
+}
+
+const movement = document.querySelector("[data-movement]");
+if (movement) {
+  const current = Number(movement.dataset.stock);
+  const kind = movement.elements.kind;
+  const quantity = movement.elements.quantity;
+  const label = movement.querySelector("[data-quantity-label]");
+  const result = movement.querySelector("[data-count-result]");
+  function calculateStock() {
+    const count = kind.value === "count";
+    label.textContent = count ? "Unidades contadas" : "Cantidad";
+    quantity.min = count ? 0 : 1;
+    const units = quantity.valueAsNumber;
+    if (!Number.isInteger(units)) {
+      result.textContent = "";
+      return;
+    }
+    const total = count ? units : current + (kind.value === "sale" ? -units : units);
+    const difference = total - current;
+    result.textContent = `Stock resultante ${total} (${difference > 0 ? "+" : ""}${difference})`;
+  }
+  movement.addEventListener("input", calculateStock);
+  calculateStock();
+}
+
 const form = document.querySelector("[data-product-form]");
 if (form) {
   const template = form.querySelector("[data-template-select]");
@@ -77,10 +204,15 @@ if (form) {
   const preview = form.querySelector("[data-template-preview]");
   const promotion = form.elements.promo_enabled;
   const tiers = form.querySelector("[data-promo-fields]");
+  let previewTimer;
 
   function updateDescription() {
     manual.hidden = Boolean(template.value);
-    preview.hidden = !template.value;
+    const isHtml = template.value ? template.selectedOptions[0]?.dataset.html === "1" : form.elements.description_html.checked;
+    preview.hidden = !template.value && !isHtml;
+    const previewContent = preview.querySelector("[data-preview-content]");
+    clearTimeout(previewTimer);
+    preview.dataset.version = String(Number(preview.dataset.version || 0) + 1);
     const variables = {
       producto: form.elements.name.value.trim(),
       sku: form.dataset.sku || "Se genera al guardar",
@@ -97,10 +229,16 @@ if (form) {
         if (!group.hidden) variables[input.name.slice(9)] = input.value.trim();
       }
     }
-    const text = template.selectedOptions[0]?.dataset.body || "";
-    preview.querySelector("p").textContent = text.replace(/\{([a-z][a-z0-9_]{0,29})\}/g, (_, key) => {
-      return Object.hasOwn(variables, key) ? variables[key] : "";
-    }).trim();
+    const text = template.value ? (template.selectedOptions[0]?.dataset.body || "") : form.elements.description.value;
+    const filled = template.value ? text.replace(/\{([a-z][a-z0-9_]{0,29})\}/g, (_, key) => {
+      const value = Object.hasOwn(variables, key) ? variables[key] : "";
+      return isHtml ? escapeHtml(value) : value;
+    }).trim() : text;
+    if (isHtml) {
+      previewTimer = setTimeout(() => showHtml(preview, filled, form.elements.csrf.value), 300);
+    } else {
+      previewContent.textContent = filled;
+    }
   }
 
   promotion.addEventListener("change", () => { tiers.hidden = !promotion.checked; });
@@ -130,14 +268,31 @@ if (form) {
           form.querySelector("[data-attribute-link]").before(label);
         }
       }
+      const selection = template.value;
+      const updatedOptions = new Set();
       for (const option of latest.querySelectorAll("[data-template-select] option")) {
-        if (option.value && !Array.from(template.options).some((current) => current.value === option.value)) {
-          option.selected = false;
-          option.defaultSelected = false;
-          template.append(option);
-          preview.before(latest.querySelector(`[data-template-fields="${option.value}"]`));
+        if (!option.value) continue;
+        const key = option.value;
+        updatedOptions.add(key);
+        const selector = `[data-template-fields="${key}"]`;
+        const previous = form.querySelector(selector);
+        const updated = latest.querySelector(selector);
+        for (const input of updated.querySelectorAll("input")) {
+          const draft = previous?.querySelector(`[name="${input.name}"]`);
+          if (draft) input.value = draft.value;
         }
+        previous?.remove();
+        Array.from(template.options).find((current) => current.value === key)?.remove();
+        option.defaultSelected = false;
+        template.append(option);
+        preview.before(updated);
       }
+      for (const option of Array.from(template.options)) {
+        if (!option.value || updatedOptions.has(option.value)) continue;
+        form.querySelector(`[data-template-fields="${option.value}"]`)?.remove();
+        option.remove();
+      }
+      template.value = updatedOptions.has(selection) ? selection : "";
       updateDescription();
       if (window.Swal) Swal.fire({icon: "success", title: "Opciones actualizadas", timer: 1600, showConfirmButton: false, toast: true, position: "top-end"});
     } catch {

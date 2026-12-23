@@ -10,9 +10,9 @@ from pymysql.cursors import DictCursor, SSDictCursor
 import catalog
 
 ROOT = Path(__file__).resolve().parent
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 INTEGRITY_ERRORS = (sqlite3.IntegrityError, pymysql.IntegrityError)
-TABLES = {
+LEGACY_TABLES = {
     "admin": ("id", "username", "password_hash"),
     "products": (
         "id", "ref", "sku", "name", "price_cents", "stock", "category", "size", "color", "description",
@@ -22,6 +22,15 @@ TABLES = {
     "catalog_entries": ("id", "kind", "name", "key", "detail", "is_default"),
     "product_catalog": ("product_id", "entry_id", "value"),
     "product_settings": ("product_id", "template_id", "template_inputs", "promotion"),
+}
+TABLES = {
+    **LEGACY_TABLES,
+    "inventory_items": ("product_id", "family", "location", "minimum", "cost_cents", "description_html"),
+    "stock_movements": ("id", "product_id", "kind", "quantity", "previous_stock", "new_stock",
+                        "note", "actor", "created_at", "operation_id"),
+    "template_markup": ("entry_id",),
+    "woo_stock_sync": ("id", "site", "started_at", "checked_until", "last_error", "enabled"),
+    "woo_stock_lines": ("order_id", "line_id", "product_id", "quantity", "state"),
 }
 
 
@@ -72,17 +81,18 @@ class MySQLConnection:
             self.connection.close()
 
 
-def mysql_schema(connection, *, lock=False):
+def mysql_schema(connection, *, lock=False, allow_previous=False):
     sql = "SELECT version FROM almacen_schema WHERE id = 1"
     row = connection.execute(sql + (" FOR UPDATE" if lock else "")).fetchone()
-    if row is None or row["version"] != SCHEMA_VERSION:
-        raise ValueError("El esquema MySQL de SYSAlmacen requiere mysql/crear-base.sql.")
+    versions = {SCHEMA_VERSION, 2} if allow_previous else {SCHEMA_VERSION}
+    if row is None or row["version"] not in versions:
+        raise ValueError("El esquema MySQL de SYSAlmacen requiere mysql/003_inventario.sql.")
     return row["version"]
 
 
-def copy_tables(reader, writer):
+def copy_tables(reader, writer, tables=TABLES):
     counts = {}
-    for table, columns in TABLES.items():
+    for table, columns in tables.items():
         names = ", ".join(f"`{column}`" for column in columns)
         parameters = ", ".join("?" for _ in columns)
         insert = f"INSERT INTO `{table}` ({names}) VALUES ({parameters})"
@@ -117,7 +127,7 @@ def import_sqlite(source, destination):
 
 
 def backup_mysql(source, target):
-    mysql_schema(source)
+    version = mysql_schema(source, allow_previous=True)
     with closing(sqlite_connection(target)) as destination:
         catalog.migrate(destination, ROOT)
         source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -125,7 +135,7 @@ def backup_mysql(source, target):
         try:
             with destination, source.connection.cursor(SSDictCursor) as cursor:
                 destination.execute("DELETE FROM catalog_entries")
-                copy_tables(cursor, destination)
+                copy_tables(cursor, destination, LEGACY_TABLES if version == 2 else TABLES)
         finally:
             if source.connection.open:
                 source.connection.rollback()

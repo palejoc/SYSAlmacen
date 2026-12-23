@@ -1,5 +1,21 @@
 {% extends "base.html" %}
 {% from "components.html" import icon, status %}
+{% macro variant_row(size='', color='', price='', stock='') %}
+<div class="repeat-row variant-row">
+  <label>Talla <input name="variant_size" maxlength="50" value="{{ size }}"></label>
+  <label>Color <input name="variant_color" maxlength="50" value="{{ color }}"></label>
+  <label>Precio <input name="variant_price" inputmode="decimal" placeholder="Precio de la ficha" value="{{ price }}"></label>
+  <label>Unidades <input name="variant_stock" type="number" min="0" max="9999999" value="{{ stock }}"></label>
+  <button class="button quiet" data-remove-row type="button">Quitar</button>
+</div>
+{% endmacro %}
+{% macro promo_row(quantity='', total='') %}
+<div class="repeat-row">
+  <label>Unidades <input name="promo_qty" type="number" min="2" max="999" value="{{ quantity }}"></label>
+  <label>Precio total ({{ currency }}) <input name="promo_total" inputmode="decimal" placeholder="0.00" value="{{ total }}"></label>
+  <button class="button quiet" data-remove-row type="button">Quitar</button>
+</div>
+{% endmacro %}
 {% block title %}{{ product.name if product else 'Nuevo producto' }}{% endblock %}
 {% block body %}
 <a class="back" href="{{ url_for('inventory') }}">{{ icon('arrow-left') }} Inventario</a>
@@ -14,6 +30,7 @@
   <form method="post" enctype="multipart/form-data" class="editor-form" data-product-form data-currency="{{ currency }}" data-sku="{{ product.sku if product else '' }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if product %}<input type="hidden" name="revision" value="{{ revision if revision is defined else product.revision }}">{% endif %}
+    {% if not product %}<input type="hidden" name="create_operation" value="{{ operation }}">{% endif %}
     <section class="panel form-panel">
       <h2>{{ icon('box-seam') }} Datos del producto</h2>
       <div class="form-grid">
@@ -22,8 +39,30 @@
         <label>Stock local <input name="stock" type="number" min="0" max="9999999" value="{{ values.get('stock', 0) }}" required></label>
         <label>Talla <input name="size" maxlength="50" value="{{ values.get('size', '') }}"></label>
         <label>Color <input name="color" maxlength="50" value="{{ values.get('color', '') }}"></label>
+        <label>Ubicación <input name="location" maxlength="120" placeholder="Estante y caja" value="{{ values.get('location', '') if submitted else item.location }}"></label>
+        <label>Stock mínimo <input name="minimum" type="number" min="0" max="9999999" value="{{ values.get('minimum', '') if submitted else item.minimum }}"></label>
+        <label>Costo unitario ({{ currency }}) <input name="cost" inputmode="decimal" value="{{ values.get('cost', '') if submitted else (item.cost_cents|money if item.cost_cents is not none else '') }}"></label>
+        {% if product and item.cost_cents is not none %}
+        <p class="hint">Margen bruto por unidad <strong>{{ currency }} {{ (product.price_cents - item.cost_cents)|money }}</strong>
+          {% if product.price_cents %}({{ ((product.price_cents - item.cost_cents) * 100 / product.price_cents)|round(1) }} %){% endif %}</p>
+        {% endif %}
       </div>
     </section>
+    {% if not product %}
+    <section class="panel form-panel" data-repeat>
+      <h2>{{ icon('collection') }} Tallas y colores por lote</h2>
+      <p class="hint">Cada fila crea un SKU con su propio stock. El precio de la ficha se usa cuando dejas el precio de la fila vacío.</p>
+      <div data-rows>
+        {% if submitted %}
+        {% for size in values.getlist('variant_size') %}
+          {{ variant_row(size, values.getlist('variant_color')[loop.index0], values.getlist('variant_price')[loop.index0], values.getlist('variant_stock')[loop.index0]) }}
+        {% endfor %}
+        {% endif %}
+      </div>
+      <template>{{ variant_row() }}</template>
+      <button class="button secondary" data-add-row type="button">{{ icon('plus-lg') }} Agregar talla o color</button>
+    </section>
+    {% endif %}
     <section class="panel form-panel">
       <h2>{{ icon('tags') }} Catálogo del producto</h2>
       <div class="form-grid">
@@ -62,12 +101,15 @@
         <select name="template" data-template-select>
           <option value="">Escribir manualmente</option>
           {% for entry in entries.template %}
-          <option value="{{ entry.id }}" data-body="{{ entry.detail }}" {{ 'selected' if entry.id == template_id }}>{{ entry.name }}</option>
+          <option value="{{ entry.id }}" data-body="{{ entry.detail }}" data-html="{{ entry.is_html }}" {{ 'selected' if entry.id == template_id }}>{{ entry.name }}</option>
           {% endfor %}
         </select>
       </label>
       <a class="field-link" href="{{ url_for('catalog_entries', kind='template') }}" target="_blank" rel="noopener">{{ icon('plus-lg') }} Crear plantilla</a>
-      <label class="template-manual" data-template-manual {{ 'hidden' if template_id }}>Descripción <textarea name="description" rows="4" maxlength="5000">{{ values.get('description', '') }}</textarea></label>
+      <div class="template-manual" data-template-manual {{ 'hidden' if template_id }}>
+        <label class="inline-check"><input type="checkbox" name="description_html" value="1" {{ 'checked' if (values.get('description_html') if submitted else item.description_html) }}> Usar HTML en la descripción</label>
+        <label>Descripción <textarea name="description" rows="5" maxlength="20000">{{ values.get('description', '') }}</textarea></label>
+      </div>
       {% for entry in entries.template %}
       <div class="form-grid template-fields" data-template-fields="{{ entry.id }}" {{ 'hidden' if entry.id != template_id }}>
         {% for key in entry.variables %}
@@ -77,8 +119,8 @@
         {% endfor %}
       </div>
       {% endfor %}
-      <div class="description-preview" data-template-preview {{ 'hidden' if not template_id }}>
-        <span>Vista previa</span><p>{{ values.get('description', '') }}</p>
+      <div class="description-preview" data-template-preview data-preview-url="{{ url_for('template_preview') }}" {{ 'hidden' if not template_id and not item.description_html }}>
+        <span>Vista previa</span><div data-preview-content>{{ values.get('description', '') }}</div>
       </div>
     </section>
     <section class="panel form-panel">
@@ -103,13 +145,21 @@
     <section class="panel form-panel">
       <h2>{{ icon('gift') }} Promoción por cantidad</h2>
       <label class="inline-check"><input type="checkbox" name="promo_enabled" value="1" {{ 'checked' if promo_enabled }}> Registrar precios por pack</label>
-      <div class="form-grid promo-fields" data-promo-fields {{ 'hidden' if not promo_enabled }}>
-        {% for index in range(2) %}
-        {% set tier = promotion[index] if index < promotion|length else none %}
-        <label>Unidades <input type="number" name="promo_qty_{{ index }}" min="2" max="999" placeholder="{{ 3 if index == 0 else 6 }}" value="{{ values.get('promo_qty_' ~ index, '') if submitted else (tier.quantity if tier else '') }}"></label>
-        <label>Precio total ({{ currency }}) <input name="promo_total_{{ index }}" inputmode="decimal" placeholder="0.00" value="{{ values.get('promo_total_' ~ index, '') if submitted else (tier.total|money if tier else '') }}"></label>
-        {% endfor %}
-        <p class="hint wide">Guarda el precio del pack completo. Configura la regla de descuento en WooCommerce para aplicarla en el carrito.</p>
+      <div class="promo-fields" data-promo-fields data-repeat {{ 'hidden' if not promo_enabled }}>
+        <div data-rows>
+          {% if submitted and values.getlist('promo_qty') %}
+          {% for quantity in values.getlist('promo_qty') %}
+          {{ promo_row(quantity, values.getlist('promo_total')[loop.index0]) }}
+          {% endfor %}
+          {% elif promotion %}
+          {% for tier in promotion %}{{ promo_row(tier.quantity, tier.total|money) }}{% endfor %}
+          {% else %}
+          {{ promo_row() }}
+          {% endif %}
+        </div>
+        <template>{{ promo_row() }}</template>
+        <button class="button secondary" data-add-row type="button">{{ icon('plus-lg') }} Agregar pack</button>
+        <p class="hint">Guarda el precio del pack completo. La regla de cobro se configura en WooCommerce.</p>
       </div>
     </section>
     <div class="editor-actions"><button class="button primary" type="submit">{{ icon('save') }} Guardar producto</button></div>
@@ -117,6 +167,24 @@
   <aside class="panel form-panel integration">
     <h2>{{ icon('cart3') }} WooCommerce</h2>
     {% if product %}
+      <div class="product-shortcuts">
+        <a class="button secondary" href="{{ url_for('movements', producto=product.id) }}">{{ icon('collection') }} Movimientos y conteo</a>
+        <form method="post" action="{{ url_for('duplicate_product', product_id=product.id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="operation" value="{{ operation }}">
+          <button class="button secondary">{{ icon('plus-lg') }} Duplicar ficha</button>
+        </form>
+      </div>
+      {% if siblings %}
+      <details class="product-family">
+        <summary>Otras tallas o colores · {{ siblings|length }}</summary>
+        <ul>
+          {% for other in siblings %}
+          <li><a href="{{ url_for('editor', product_id=other.id) }}">{{ [other.size, other.color, other.sku] | select | join(' · ') }}</a></li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endif %}
       {{ status(product) }}
       {% if product.sync_error %}<p>{{ product.sync_error }}</p>{% endif %}
       {% if product.woo_id %}

@@ -110,6 +110,16 @@
 .entry-list li { padding: .65rem .86rem; border-top: 1px solid var(--line); font-size: .87rem; overflow-wrap: anywhere; }
 .entry-list li .pill { margin-left: .35rem; }
 .entry-list p { margin-top: .2rem; font-size: .81rem; white-space: pre-line; }
+.repeat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: .55rem; margin: .55rem 0; }
+.variant-row { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
+.template-toolbar, .product-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: .45rem 0; }
+.product-family { margin: .6rem 0; font-size: .85rem; }
+.description-preview img, .description-preview video { max-width: 100%; max-height: 360px; object-fit: contain; }
+.description-preview [data-preview-content] { margin-top: .35rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.promo-fields .hint { margin-top: .4rem; }
+@media (max-width: 640px) {
+  .variant-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .make-default { margin-top: .4rem; }
 .swal2-styled.swal2-confirm { background-color: var(--accent); }
 

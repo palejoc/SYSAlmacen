@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "components.html" import icon %}
+{% block title %}Movimientos{% endblock %}
+{% block body %}
+<div class="page-heading">
+  <div><h1>{{ product.name if product else 'Movimientos de almacén' }}</h1>
+    {% if product %}<p>{{ product.sku }} · {{ product.stock }} unidades</p>{% endif %}
+  </div>
+  <a class="button secondary" href="{{ url_for('editor', product_id=product.id) if product else url_for('inventory') }}">
+    {{ icon('arrow-left') }} {{ 'Ficha del producto' if product else 'Buscar un SKU' }}
+  </a>
+</div>
+{% if product %}
+<section class="panel form-panel catalog">
+  <h2>Registrar movimiento</h2>
+  <form method="post" action="{{ url_for('register_movement', product_id=product.id) }}" data-movement data-stock="{{ product.stock }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="operation" value="{{ operation }}">
+    <input type="hidden" name="revision" value="{{ product.revision }}">
+    <div class="form-grid">
+      <label>Tipo
+        <select name="kind">
+          {% for kind in ['entry', 'sale', 'return', 'count'] %}
+          <option value="{{ kind }}">{{ kinds[kind] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label><span data-quantity-label>Cantidad</span><input name="quantity" type="number" min="0" max="9999999" required></label>
+      <label class="wide">Motivo o referencia <input name="note" maxlength="250" placeholder="Guía, venta o nota de conteo"></label>
+    </div>
+    <div class="template-toolbar">
+      <button class="button primary">{{ icon('save') }} Guardar movimiento</button>
+      <p class="hint" data-count-result aria-live="polite"></p>
+    </div>
+  </form>
+</section>
+{% else %}
+<section class="panel form-panel catalog">
+  <h2>{{ icon('cart3') }} Ventas de WooCommerce</h2>
+  {% if state and state.enabled %}
+  <p class="hint">Activada desde {{ state.started_at|replace('T', ' ') }} UTC. Pedidos consultados hasta {{ state.checked_until|replace('T', ' ') }} UTC.</p>
+  {% elif state %}
+  <p class="hint">En pausa. Al reanudar se revisan los pedidos pendientes desde la última consulta.</p>
+  {% else %}
+  <p class="hint">Verifica el stock local antes de activar. Los pedidos pagados desde la activación se descuentan por SKU vinculado.</p>
+  {% endif %}
+  {% if state and state.last_error %}<p class="notice error">{{ state.last_error }}</p>{% endif %}
+  {% if woo_configured %}
+  <form method="post" action="{{ url_for('order_settings') }}" class="template-toolbar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if state and state.enabled %}
+    <button class="button secondary" name="action" value="sync">Consultar ahora</button>
+    <button class="button quiet" name="action" value="pause">Pausar</button>
+    {% else %}
+    <button class="button primary" name="action" value="enable">{{ 'Reanudar' if state else 'Activar descuento automático' }}</button>
+    {% endif %}
+  </form>
+  {% endif %}
+  {% if pending %}
+  <h3>Pedidos pendientes por falta de stock</h3>
+  <ul class="entry-list">
+    {% for line in pending %}
+    <li><a href="{{ url_for('movements', producto=line.product_id) }}">{{ line.name }} · {{ line.sku }}</a>
+      <p>Pedido #{{ line.order_id }} · solicita {{ line.quantity }} · disponible {{ line.stock }}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
+<section class="panel catalog">
+  <div class="catalog-head"><h2>Historial de stock</h2></div>
+  {% if rows %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Fecha UTC</th><th>Producto</th><th>Movimiento</th><th>Unidades</th><th>Saldo</th><th>Motivo</th><th>Usuario</th></tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td class="nowrap">{{ row.created_at|replace('T', ' ') }}</td>
+          <td><a href="{{ url_for('movements', producto=row.product_id) }}">{{ row.name }}</a><br><small>{{ row.sku }}</small></td>
+          <td>{{ kinds[row.kind] }}</td><td>{{ '+' if row.quantity > 0 else '' }}{{ row.quantity }}</td>
+          <td>{{ row.previous_stock }} → {{ row.new_stock }}</td><td>{{ row.note }}</td><td>{{ row.actor }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% if page > 1 or has_next %}
+    <nav class="pagination" aria-label="Paginación">
+      {% if page > 1 %}<a href="{{ url_for('movements', pagina=page-1, producto=product.id if product else none) }}">Anterior</a>{% endif %}
+      {% if has_next %}<a href="{{ url_for('movements', pagina=page+1, producto=product.id if product else none) }}">Siguiente</a>{% endif %}
+    </nav>
+    {% endif %}
+  {% else %}<div class="inline-empty">Todavía no hay movimientos registrados.</div>{% endif %}
+</section>
+{% endblock %}

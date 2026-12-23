@@ -1,9 +1,11 @@
 import io
+import json
 import os
 import re
 import sqlite3
 import unittest
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -11,6 +13,8 @@ from unittest.mock import Mock, patch
 import requests
 from PIL import Image
 from catalog import migrate
+from database import sqlite_connection
+from stock import register_order
 
 
 class CatalogTest(unittest.TestCase):
@@ -33,7 +37,7 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(product["revision"], 2)
             self.assertEqual(connection.execute("SELECT content FROM photos").fetchone()[0], b"\xff\xd8")
             self.assertEqual(connection.execute("SELECT count(*) FROM product_catalog").fetchone()[0], 1)
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 3)
 
     def test_upload_retry_and_stock_selection(self):
         with TemporaryDirectory() as directory, patch.dict(os.environ, {
@@ -49,7 +53,7 @@ class CatalogTest(unittest.TestCase):
             "WP_APP_PASSWORD": "wp-password",
             "WOO_NEW_STATUS": "draft",
         }):
-            from app import app
+            from app import app, run_order_cycle
 
             app.config["TESTING"] = True
             runner = app.test_cli_runner()
@@ -179,3 +183,72 @@ class CatalogTest(unittest.TestCase):
                 self.assertEqual(connection.execute("SELECT count(*) FROM photos").fetchone()[0], 2)
                 self.assertIn('"total": 12000', connection.execute("SELECT promotion FROM product_settings").fetchone()[0])
             connection.close()
+
+            html = "<h2>{producto}</h2><img src='https://example.com/polo.jpg'><script>test</script>"
+            self.assertEqual(client.post("/catalogo/template", data={
+                "csrf": csrf, "editar": 5, "name": "Ficha polo", "detail": html, "html": "1",
+            }).status_code, 302)
+            variants = {
+                "csrf": csrf, "name": "Conjunto", "price": "30", "stock": "0", "location": "Estante B",
+                "minimum": "2", "cost": "15.50", "template": "5", "variant_size": ["8", "10"],
+                "variant_color": ["Azul", "Azul"], "variant_price": ["", "32"], "variant_stock": ["2", "5"],
+                "promo_enabled": "1", "promo_qty": ["2", "3", "6"], "promo_total": ["49", "70", "130"],
+                "create_operation": "1" * 32,
+            }
+            result = client.post("/productos/nuevo", data=variants)
+            self.assertEqual(result.status_code, 302)
+            self.assertEqual(client.post("/productos/nuevo", data=variants).location, result.location)
+            self.assertIn(b"Otras tallas", client.get(result.location).data)
+            duplicate = client.post(result.location + "/duplicar", data={"csrf": csrf, "operation": "2" * 32})
+            self.assertEqual(duplicate.status_code, 302)
+            self.assertEqual(client.post(result.location + "/duplicar", data={
+                "csrf": csrf, "operation": "2" * 32,
+            }).location, duplicate.location)
+            self.assertEqual(client.post("/catalogo/template?editar=1", data={
+                "csrf": csrf, "editar": 5, "action": "delete",
+            }).status_code, 302)
+            with closing(sqlite_connection(Path(directory) / "almacen.sqlite3")) as connection:
+                related = connection.execute(
+                    "SELECT products.stock, products.description, inventory_items.cost_cents FROM products "
+                    "JOIN inventory_items ON product_id = products.id WHERE family IS NOT NULL ORDER BY id",
+                ).fetchall()
+                self.assertEqual([row["stock"] for row in related], [2, 5])
+                self.assertEqual(related[0]["cost_cents"], 1550)
+                self.assertIn("<img", related[0]["description"])
+                self.assertNotIn("script", related[0]["description"])
+                self.assertIn(b"Conjunto", client.get("/productos?estado=reponer").data)
+                self.assertEqual(len(json.loads(connection.execute(
+                    "SELECT promotion FROM product_settings WHERE product_id = 2",
+                ).fetchone()[0])), 3)
+                self.assertIsNone(connection.execute(
+                    "SELECT template_id FROM product_settings WHERE product_id = 2",
+                ).fetchone()[0])
+                self.assertEqual(connection.execute("SELECT stock FROM products WHERE id = 4").fetchone()[0], 0)
+                sale = {"id": 12, "status": "processing", "date_paid_gmt": "2026-12-30T10:00:00",
+                        "line_items": [{"id": 90, "product_id": 42, "quantity": 2}]}
+                state = {"started_at": "2026-12-29T00:00:00", "site": "https://tienda.example"}
+                with connection:
+                    register_order(connection, sale, state)
+                    register_order(connection, sale, state)
+                row = connection.execute("SELECT id, stock, revision FROM products WHERE woo_id = 42").fetchone()
+                self.assertEqual(row["stock"], 3)
+                self.assertEqual(connection.execute(
+                    "SELECT count(*) FROM stock_movements WHERE kind = 'woo_sale'"
+                ).fetchone()[0], 1)
+                form = {"csrf": csrf, "kind": "count", "quantity": "8",
+                        "revision": row["revision"], "operation": "3" * 32}
+                self.assertEqual(client.post(f"/productos/{row['id']}/movimiento", data=form).status_code, 302)
+                self.assertIn(b"Conteo", client.get(f"/movimientos?producto={row['id']}").data)
+                self.assertEqual(connection.execute("SELECT stock FROM products WHERE id = 1").fetchone()[0], 8)
+                now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+                since = (now - timedelta(minutes=4)).isoformat()
+                with patch("stock.utc_stamp", return_value=since):
+                    self.assertEqual(client.post("/movimientos/woocommerce", data={
+                        "csrf": csrf, "action": "enable",
+                    }).status_code, 302)
+                paid = (now - timedelta(minutes=2)).isoformat()
+                automatic_order = {**sale, "id": 13, "date_paid_gmt": paid}
+                with patch("woo.Woo.request", return_value=([automatic_order], {"X-WP-TotalPages": "1"})) as fetch:
+                    run_order_cycle()
+                self.assertTrue(fetch.called)
+                self.assertEqual(connection.execute("SELECT stock FROM products WHERE id = 1").fetchone()[0], 6)

@@ -8,11 +8,12 @@
 <section class="panel catalog" aria-label="Inventario">
   <div class="catalog-head">
     <form method="get" action="{{ url_for('inventory') }}" class="filters">
-      <input type="search" name="q" value="{{ query }}" maxlength="120" aria-label="Buscar productos" placeholder="Nombre, SKU, categoría…">
+      <input type="search" name="q" value="{{ query }}" maxlength="120" aria-label="Buscar productos" placeholder="Nombre, SKU, ubicación…">
       <select name="estado" aria-label="Filtrar productos">
         <option value="">Todos</option>
         <option value="pendientes" {{ 'selected' if filter_by == 'pendientes' }}>Pendientes de envío</option>
         <option value="sin-stock" {{ 'selected' if filter_by == 'sin-stock' }}>Sin stock</option>
+        <option value="reponer" {{ 'selected' if filter_by == 'reponer' }}>Por reponer</option>
       </select>
       <button class="button secondary">{{ icon('search') }} Buscar</button>
     </form>

@@ -40,6 +40,7 @@
   <nav aria-label="Navegación del almacén">
     <a href="{{ url_for('index') }}" {{ 'aria-current=page' if endpoint == 'index' }}>{{ icon('grid') }} Panel</a>
     <a href="{{ url_for('inventory') }}" {{ 'aria-current=page' if endpoint in ('inventory', 'editor', 'sync') }}>{{ icon('box-seam') }} Productos</a>
+    <a href="{{ url_for('movements') }}" {{ 'aria-current=page' if endpoint == 'movements' }}>{{ icon('collection') }} Movimientos</a>
     <div class="nav-section">Catálogo</div>
     {% for kind, label, glyph in [('category','Categorías','collection'), ('attribute','Atributos','sliders'), ('tag','Etiquetas','tag'), ('template','Plantillas','file-text')] %}
     <a href="{{ url_for('catalog_entries', kind=kind) }}" {{ 'aria-current=page' if endpoint == 'catalog_entries' and request.view_args.kind == kind }}>{{ icon(glyph) }} {{ label }}</a>

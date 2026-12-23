@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -23,6 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import catalog
 import database
+import stock
 from woo import Woo, WooError
 
 ROOT = Path(__file__).resolve().parent
@@ -51,12 +52,14 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=10),
     MAX_CONTENT_LENGTH=65 * 1024 * 1024,
-    MAX_FORM_PARTS=40,
+    MAX_FORM_PARTS=256,
     CURRENCY=os.getenv("ALMACEN_CURRENCY", "PEN"),
     WOO_NEW_STATUS=os.getenv("WOO_NEW_STATUS", "draft"),
     **{name: os.getenv(name, "") for name in ("WOO_URL", "WOO_KEY", "WOO_SECRET", "WP_USER", "WP_APP_PASSWORD")},
 )
 catalog_lock = Lock()
+orders_lock = Lock()
+orders_wakeup = Event()
 auth_lock = Lock()
 auth_attempts = {}
 DUMMY_HASH = generate_password_hash(secrets.token_urlsafe(32))
@@ -105,7 +108,7 @@ def response_headers(response):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "same-origin"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; "
+        "default-src 'self'; img-src 'self' blob: https:; media-src https:; frame-ancestors 'none'; "
         "base-uri 'none'; form-action 'self'"
     )
     if request.endpoint != "static":
@@ -172,6 +175,7 @@ def login():
                 auth_attempts.pop(address, None)
             session.clear()
             session["login"] = True
+            session["username"] = admin["username"]
             session.permanent = True
             return redirect(url_for("index"))
         return render_template("login.html", error="Revisa tu usuario y contraseña."), 401
@@ -206,8 +210,10 @@ def inventory_summary():
     return db().execute(
         """SELECT count(*) AS products, coalesce(sum(stock), 0) AS units,
            count(CASE WHEN synced_revision = revision AND sync_error IS NULL THEN 1 END) AS synced,
-           count(CASE WHEN stock = 0 THEN 1 END) AS out_of_stock
-           FROM products"""
+           count(CASE WHEN stock = 0 THEN 1 END) AS out_of_stock,
+           count(CASE WHEN minimum > 0 AND stock <= minimum THEN 1 END) AS low,
+           coalesce(sum(stock * cost_cents), 0) AS value
+           FROM products LEFT JOIN inventory_items ON products.id = inventory_items.product_id"""
     ).fetchone()
 
 
@@ -219,21 +225,25 @@ def inventory():
     terms = ["1 = 1"]
     args = []
     if query:
-        fields = ("concat_ws(' ', name, sku, category, size, color)" if DB_DRIVER == "mysql"
-                  else "name || ' ' || sku || ' ' || category || ' ' || size || ' ' || color")
+        fields = ("concat_ws(' ', name, sku, category, size, color, location)" if DB_DRIVER == "mysql"
+                  else "name || ' ' || sku || ' ' || category || ' ' || size || ' ' || color || ' ' || coalesce(location, '')")
         terms.append(f"instr(lower({fields}), lower(?)) > 0")
         args.append(query)
     if filter_by == "pendientes":
         terms.append("(synced_revision IS NULL OR synced_revision <> revision OR sync_error IS NOT NULL)")
     if filter_by == "sin-stock":
         terms.append("stock = 0")
+    if filter_by == "reponer":
+        terms.append("minimum > 0 AND stock <= minimum")
     condition = " AND ".join(terms)
-    total = db().execute(f"SELECT count(*) AS total FROM products WHERE {condition}", args).fetchone()["total"]
+    origin = "FROM products LEFT JOIN inventory_items ON products.id = inventory_items.product_id"
+    total = db().execute(f"SELECT count(*) AS total {origin} WHERE {condition}", args).fetchone()["total"]
     pages = max(1, (total + 23) // 24)
     page = max(1, min(page, pages))
     products = db().execute(
-        f"""SELECT products.*, (SELECT photo_id FROM photos WHERE product_id = products.id
-             ORDER BY position LIMIT 1) AS cover FROM products WHERE {condition}
+        f"""SELECT products.*, inventory_items.location, inventory_items.minimum,
+             (SELECT photo_id FROM photos WHERE photos.product_id = products.id
+             ORDER BY position LIMIT 1) AS cover {origin} WHERE {condition}
              ORDER BY id DESC LIMIT 24 OFFSET ?""",
         [*args, (page - 1) * 24],
     ).fetchall()
@@ -246,9 +256,18 @@ def catalog_entries(kind):
     if kind not in catalog.KINDS:
         abort(404)
     error = None
+    form_source = request.form if request.method == "POST" else request.args
+    edit_id = form_source.get("editar", type=int) if kind == "template" else None
+    entries = catalog.groups(db())[kind]
+    editing = next((entry for entry in entries if entry["id"] == edit_id), None)
+    if edit_id and editing is None:
+        abort(404)
     if request.method == "POST":
         try:
-            if kind == "template" and request.form.get("action") == "default":
+            if editing and request.form.get("action") == "delete":
+                catalog.delete_template(db(), edit_id)
+                flash("Plantilla eliminada. Las fichas conservan su descripción guardada.")
+            elif kind == "template" and request.form.get("action") == "default":
                 with db() as connection:
                     template_id = request.form.get("template_id", type=int)
                     if not connection.execute(
@@ -259,15 +278,26 @@ def catalog_entries(kind):
                     connection.execute("UPDATE catalog_entries SET is_default = 1 WHERE id = ?", (template_id,))
                 flash("Plantilla predeterminada actualizada.")
             else:
-                catalog.save_entry(db(), kind, request.form)
+                catalog.save_entry(db(), kind, request.form, edit_id)
                 flash(f"{catalog.KINDS[kind][1]} guardada." if kind != "attribute" else "Atributo guardado.")
             return redirect(url_for("catalog_entries", kind=kind))
         except database.INTEGRITY_ERRORS:
             error = "Ya existe un registro con ese nombre."
         except ValueError as exception:
             error = str(exception)
-    return render_template("catalog.html", kind=kind, labels=catalog.KINDS[kind],
-                           entries=catalog.groups(db())[kind], values=request.form, error=error)
+    values = request.form if request.method == "POST" else dict(
+        editing or {}, default=bool(editing and editing["is_default"]), html=bool(editing and editing["is_html"]),
+    )
+    return render_template("catalog.html", kind=kind, labels=catalog.KINDS[kind], editing=editing,
+                           entries=entries, values=values, error=error)
+
+
+@app.post("/plantillas/vista-previa")
+def template_preview():
+    body = request.form.get("html", "")
+    if len(body) > 20000:
+        abort(413)
+    return {"html": catalog.HTML_CLEANER.clean(body)}
 
 
 def product_or_404(product_id):
@@ -288,15 +318,14 @@ def form_values():
     values = {name: request.form.get(name, "").strip() for name in (
         "name", "price", "stock", "category", "size", "color", "description"
     )}
-    for field, limit in (("name", 150), ("category", 80), ("size", 50), ("color", 50), ("description", 5000)):
+    description_limit = 20000 if request.form.get("description_html") == "1" else 5000
+    for field, limit in (("name", 150), ("category", 80), ("size", 50), ("color", 50), ("description", description_limit)):
         if len(values[field]) > limit:
             raise ValueError(f"Un campo de texto supera el máximo de {limit} caracteres.")
     if not values["name"]:
         raise ValueError("Escribe el nombre del producto.")
     values["price_cents"] = price_in_cents(values["price"])
-    if not re.fullmatch(r"[0-9]{1,7}", values["stock"]):
-        raise ValueError("Ingresa una cantidad entera entre 0 y 9 999 999.")
-    values["stock"] = int(values["stock"])
+    values["stock"] = stock_units(values["stock"])
     return values
 
 
@@ -308,13 +337,32 @@ def price_in_cents(raw):
     return int(whole) * 100 + int(fraction.ljust(2, "0"))
 
 
+def stock_units(value):
+    if not re.fullmatch(r"[0-9]{1,7}", value):
+        raise ValueError("Ingresa una cantidad entera entre 0 y 9 999 999.")
+    return int(value)
+
+
+def form_rows(form, names):
+    columns = [form.getlist(name) for name in names]
+    if not any(columns):
+        return []
+    if len({len(column) for column in columns}) != 1 or len(columns[0]) > 20:
+        raise ValueError("Revisa las filas. Puedes guardar hasta 20 por ficha.")
+    return [dict(zip(names, (cell.strip() for cell in row))) for row in zip(*columns)]
+
+
 def promotion_from_form(form):
     if form.get("promo_enabled") != "1":
         return []
     tiers = []
-    for index in range(2):
-        quantity = form.get(f"promo_qty_{index}", "").strip()
-        price = form.get(f"promo_total_{index}", "").strip()
+    rows = form_rows(form, ("promo_qty", "promo_total"))
+    if not rows:
+        rows = [{"promo_qty": form.get(f"promo_qty_{index}", "").strip(),
+                 "promo_total": form.get(f"promo_total_{index}", "").strip()} for index in range(2)]
+    for row in rows:
+        quantity = row["promo_qty"]
+        price = row["promo_total"]
         if not quantity and not price:
             continue
         if not re.fullmatch(r"[0-9]{1,3}", quantity) or int(quantity) < 2:
@@ -348,6 +396,58 @@ def prepare_image(upload):
         raise ValueError("Selecciona fotos válidas en JPG, PNG o WebP.") from None
 
 
+def variant_rows(form, base):
+    rows = form_rows(form, ("variant_size", "variant_color", "variant_price", "variant_stock"))
+    products = []
+    keys = set()
+    for row in rows:
+        if not any(row.values()):
+            continue
+        size, color = row["variant_size"], row["variant_color"]
+        key = (size.casefold(), color.casefold())
+        if not (size or color) or len(size) > 50 or len(color) > 50 or key in keys:
+            raise ValueError("Completa talla o color sin repetir la combinación.")
+        keys.add(key)
+        products.append({
+            **base, "size": size, "color": color, "stock": stock_units(row["variant_stock"]),
+            "price_cents": price_in_cents(row["variant_price"]) if row["variant_price"] else base["price_cents"],
+        })
+    return products
+
+
+def description(values, sku, template, inputs, html):
+    text = values["description"]
+    if template:
+        text = catalog.render_description(template, inputs, values, sku, app.config["CURRENCY"])
+    elif html:
+        text = catalog.HTML_CLEANER.clean(text)
+    if len(text) > (20000 if html else 5000):
+        raise ValueError("La descripción generada supera el tamaño permitido.")
+    return text
+
+
+def new_product(connection, values, template, inputs, html, operation=None):
+    sku = "PK-" + secrets.token_hex(5).upper()
+    while connection.execute("SELECT 1 FROM products WHERE sku = ?", (sku,)).fetchone():
+        sku = "PK-" + secrets.token_hex(5).upper()
+    values = {**values, "description": description(values, sku, template, inputs, html)}
+    product_id = connection.execute(
+        """INSERT INTO products (ref, sku, name, price_cents, stock, category, size, color, description)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        [uuid4().hex, sku, *(values[key] for key in FIELDS)],
+    ).lastrowid
+    stock.record(connection, product_id, "initial", 0, values["stock"], "Stock al registrar",
+                 session.get("username", "Administrador"), operation or uuid4().hex)
+    return product_id
+
+
+def add_photos(connection, product_id, photos, offset=0):
+    connection.executemany(
+        "INSERT INTO photos (photo_id, product_id, position, content) VALUES (?, ?, ?, ?)",
+        [(photo_id, product_id, index, content) for index, (photo_id, content) in enumerate(photos, start=offset)],
+    )
+
+
 @app.route("/productos/nuevo", methods=["GET", "POST"])
 @app.route("/productos/<int:product_id>", methods=["GET", "POST"])
 def editor(product_id=None):
@@ -356,6 +456,13 @@ def editor(product_id=None):
     entries = catalog.groups(db())
     selected = catalog.selections(db(), product_id)
     template_id, template_inputs, promotion = catalog.product_options(db(), product_id)
+    item = stock.metadata(db(), product_id)
+    siblings = db().execute(
+        """SELECT products.id, products.sku, products.size, products.color FROM products
+           JOIN inventory_items ON inventory_items.product_id = products.id
+           WHERE inventory_items.family = ? AND products.id <> ? ORDER BY products.id""",
+        (item["family"], product_id),
+    ).fetchall() if item["family"] else []
     view = {
         "product": current, "photos": photos, "entries": entries,
         "selected_categories": [str(row["id"]) for row in selected["category"]],
@@ -363,6 +470,8 @@ def editor(product_id=None):
         "selected_attributes": {row["id"]: row["value"] for row in selected["attribute"]},
         "template_id": template_id, "template_inputs": template_inputs,
         "promotion": promotion, "promo_enabled": bool(promotion),
+        "item": item, "siblings": siblings,
+        "operation": uuid4().hex,
     }
     if request.method == "GET":
         values = dict(current) if current else {"stock": 0}
@@ -375,6 +484,17 @@ def editor(product_id=None):
         template, inputs = catalog.template_from_form(entries["template"], request.form)
         promotion = promotion_from_form(request.form)
         values["category"] = ", ".join(entry["name"] for entry in categories)
+        variants = variant_rows(request.form, values) if current is None else []
+        operation = request.form.get("create_operation", "")
+        if not re.fullmatch(r"[a-f0-9]{32}", operation):
+            operation = None
+        description_html = bool(template["is_html"]) if template else request.form.get("description_html") == "1"
+        location = request.form.get("location", "").strip()
+        if len(location) > 120:
+            raise ValueError("Usa hasta 120 caracteres para la ubicación.")
+        minimum = stock_units(request.form.get("minimum", "").strip() or "0")
+        cost = request.form.get("cost", "").strip()
+        cost = price_in_cents(cost) if cost else None
         removed = set(request.form.getlist("remove"))
         kept = [photo["photo_id"] for photo in photos if photo["photo_id"] not in removed]
         cover = request.form.get("cover")
@@ -389,15 +509,9 @@ def editor(product_id=None):
             raise ValueError("Hay un envío en curso. Vuelve a guardar cuando termine.")
         try:
             with db() as connection:
-                sku = current["sku"] if current else "PK-" + secrets.token_hex(5).upper()
-                while not current and connection.execute("SELECT 1 FROM products WHERE sku = ?", (sku,)).fetchone():
-                    sku = "PK-" + secrets.token_hex(5).upper()
-                if template:
-                    values["description"] = catalog.render_description(template, inputs, values, sku, app.config["CURRENCY"])
-                    if len(values["description"]) > 5000:
-                        raise ValueError("La descripción generada supera los 5000 caracteres.")
-                parameters = [values[key] for key in FIELDS]
                 if current:
+                    values["description"] = description(values, current["sku"], template, inputs, description_html)
+                    parameters = [values[key] for key in FIELDS]
                     assignments = ", ".join(key + " = ?" for key in FIELDS)
                     changed = connection.execute(
                         f"""UPDATE products SET {assignments}, revision = revision + 1, sync_error = NULL
@@ -408,23 +522,35 @@ def editor(product_id=None):
                         raise ValueError("La ficha cambió en otra ventana. Abre el producto de nuevo antes de guardar.")
                     connection.executemany("DELETE FROM photos WHERE product_id = ? AND photo_id = ?",
                                            [(product_id, photo_id) for photo_id in removed])
+                    if current["stock"] != values["stock"]:
+                        stock.record(connection, product_id, "adjustment", current["stock"], values["stock"],
+                                     "Cambio en la ficha", session.get("username", "Administrador"), uuid4().hex)
+                    connection.executemany("UPDATE photos SET position = ? WHERE photo_id = ?",
+                                           list(enumerate(kept)))
+                    add_photos(connection, product_id, new_photos, offset=len(kept))
+                    catalog.save_product_details(connection, product_id, categories, tags, attributes,
+                                                 template, inputs, promotion)
+                    stock.save_metadata(connection, product_id, item["family"], location, minimum, cost, description_html)
                 else:
-                    product_id = connection.execute(
-                        """INSERT INTO products (ref, sku, name, price_cents, stock, category, size, color, description)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", [uuid4().hex, sku, *parameters],
-                    ).lastrowid
-                catalog.save_product_details(connection, product_id, categories, tags, attributes,
-                                             template, inputs, promotion)
-                connection.executemany("UPDATE photos SET position = ? WHERE photo_id = ?",
-                                       list(enumerate(kept)))
-                connection.executemany(
-                    "INSERT INTO photos (photo_id, product_id, position, content) VALUES (?, ?, ?, ?)",
-                    [(photo_id, product_id, index, content)
-                     for index, (photo_id, content) in enumerate(new_photos, start=len(kept))],
-                )
+                    if operation:
+                        previous = connection.execute(
+                            "SELECT product_id FROM stock_movements WHERE operation_id = ?", (operation,),
+                        ).fetchone()
+                        if previous:
+                            return redirect(url_for("editor", product_id=previous["product_id"]))
+                    family = uuid4().hex if variants else None
+                    for index, fields in enumerate(variants or [values]):
+                        created = new_product(connection, fields, template, inputs, description_html,
+                                              operation if index == 0 else None)
+                        catalog.save_product_details(connection, created, categories, tags, attributes,
+                                                     template, inputs, promotion)
+                        stock.save_metadata(connection, created, family, location, minimum, cost, description_html)
+                        add_photos(connection, created, [(uuid4().hex, content) for _, content in new_photos])
+                        if index == 0:
+                            product_id = created
         finally:
             catalog_lock.release()
-    except ValueError as error:
+    except (ValueError, *database.INTEGRITY_ERRORS) as error:
         view.update(
             selected_categories=request.form.getlist("categories"), selected_tags=request.form.getlist("tags"),
             selected_attributes={entry["id"]: request.form.get(f"attribute_{entry['id']}")
@@ -434,15 +560,192 @@ def editor(product_id=None):
                              if key.startswith("template_")},
             promo_enabled=request.form.get("promo_enabled") == "1",
         )
-        return render_template("editor.html", values=request.form, submitted=True,
-                               revision=request.form.get("revision"), error=str(error), **view), 400
-    flash("Producto guardado en el almacén.")
+        message = str(error) if isinstance(error, ValueError) else "La ficha o el catálogo cambió. Revisa los datos."
+        return render_template("editor.html", values=request.form, submitted=True, revision=request.form.get("revision"),
+                               error=message, **view), 400
+    flash(f"{len(variants)} fichas registradas." if variants else "Producto guardado en el almacén.")
     return redirect(url_for("editor", product_id=product_id))
+
+
+@app.post("/productos/<int:product_id>/duplicar")
+def duplicate_product(product_id):
+    with catalog_lock, db() as connection:
+        original = product_or_404(product_id)
+        operation = request.form.get("operation", "")
+        operation = f"duplicate:{operation}" if re.fullmatch(r"[a-f0-9]{32}", operation) else None
+        if operation:
+            previous = connection.execute(
+                "SELECT product_id FROM stock_movements WHERE operation_id = ?", (operation,),
+            ).fetchone()
+            if previous:
+                return redirect(url_for("editor", product_id=previous["product_id"]))
+        item = stock.metadata(connection, product_id)
+        selected = catalog.selections(connection, product_id)
+        template_id, inputs, promotion = catalog.product_options(connection, product_id)
+        template = next((row for row in catalog.groups(connection)["template"] if row["id"] == template_id), None)
+        values = {**dict(original), "name": original["name"][:142] + " (copia)", "stock": 0}
+        try:
+            duplicate = new_product(connection, values, template, inputs, item["description_html"], operation)
+        except ValueError as error:
+            flash(str(error), "error")
+            return redirect(url_for("editor", product_id=product_id))
+        catalog.save_product_details(
+            connection, duplicate, selected["category"], selected["tag"],
+            {row["id"]: row["value"] for row in selected["attribute"]}, template, inputs, promotion,
+        )
+        stock.save_metadata(connection, duplicate, None, item["location"], item["minimum"],
+                            item["cost_cents"], item["description_html"])
+        add_photos(connection, duplicate, [(uuid4().hex, row["content"]) for row in photo_list(product_id, True)])
+    flash("Copia creada con un SKU nuevo y stock en cero.")
+    return redirect(url_for("editor", product_id=duplicate))
+
+
+@app.route("/movimientos")
+def movements():
+    product_id = request.args.get("producto", type=int)
+    requested = product_or_404(product_id) if product_id is not None else None
+    query = "WHERE stock_movements.product_id = ?" if requested else ""
+    page = max(1, min(request.args.get("pagina", 1, type=int), 1000000))
+    rows = db().execute(
+        f"""SELECT stock_movements.*, products.name, products.sku FROM stock_movements
+            JOIN products ON products.id = stock_movements.product_id {query}
+            ORDER BY stock_movements.id DESC LIMIT 51 OFFSET ?""",
+        [*([product_id] if requested else []), (page - 1) * 50],
+    ).fetchall()
+    state = db().execute("SELECT * FROM woo_stock_sync WHERE id = 1").fetchone()
+    pending = db().execute(
+        """SELECT woo_stock_lines.*, products.name, products.sku, products.stock
+           FROM woo_stock_lines JOIN products ON products.id = woo_stock_lines.product_id
+           WHERE state = 'pending' ORDER BY order_id LIMIT 30"""
+    ).fetchall()
+    return render_template("movements.html", rows=rows[:50], has_next=len(rows) > 50,
+                           product=requested, kinds=stock.KINDS, state=state, pending=pending,
+                           operation=uuid4().hex, page=page)
+
+
+@app.post("/productos/<int:product_id>/movimiento")
+def register_movement(product_id):
+    target = url_for("movements", producto=product_id)
+    try:
+        kind = request.form.get("kind")
+        quantity = stock_units(request.form.get("quantity", ""))
+        note = request.form.get("note", "").strip()
+        operation = request.form.get("operation", "")
+        if kind not in {"entry", "sale", "return", "count"} or not re.fullmatch(r"[a-f0-9]{32}", operation):
+            raise ValueError("Selecciona un tipo de movimiento válido.")
+        if (quantity == 0 and kind != "count") or len(note) > 250:
+            raise ValueError("Revisa la cantidad y el motivo del movimiento.")
+        with catalog_lock, db() as connection:
+            product = product_or_404(product_id)
+            if connection.execute("SELECT id FROM stock_movements WHERE operation_id = ?", (operation,)).fetchone():
+                return redirect(target)
+            if kind == "count" and request.form.get("revision", type=int) != product["revision"]:
+                raise ValueError("El stock cambió desde que abriste el conteo. Revisa la cantidad actual.")
+            total = quantity if kind == "count" else product["stock"] + (-quantity if kind == "sale" else quantity)
+            stock.change(connection, product, total, kind, note or stock.KINDS[kind],
+                         session.get("username", "Administrador"), operation)
+    except ValueError as error:
+        flash(str(error), "error")
+    else:
+        orders_wakeup.set()
+        flash("Movimiento guardado.")
+    return redirect(target)
+
+
+@app.post("/movimientos/woocommerce")
+def order_settings():
+    try:
+        action = request.form.get("action")
+        woo = Woo(app.config) if action != "pause" else None
+        with catalog_lock, db() as connection:
+            state = connection.execute("SELECT * FROM woo_stock_sync WHERE id = 1").fetchone()
+            if woo and state and state["site"] != woo.base:
+                raise WooError("La sincronización ya está asociada a otra tienda.")
+            if action == "enable":
+                if state:
+                    connection.execute("UPDATE woo_stock_sync SET enabled = 1 WHERE id = 1")
+                else:
+                    now = stock.utc_stamp()
+                    connection.execute("INSERT INTO woo_stock_sync VALUES (1, ?, ?, ?, NULL, 1)", (woo.base, now, now))
+            elif action == "pause":
+                connection.execute("UPDATE woo_stock_sync SET enabled = 0 WHERE id = 1")
+            elif action != "sync" or not state or not state["enabled"]:
+                abort(400)
+        if action != "pause":
+            orders_wakeup.set()
+        flash("Sincronización pausada." if action == "pause" else "Consulta de pedidos programada.")
+    except WooError as error:
+        flash(str(error), "error")
+    return redirect(url_for("movements"))
+
+
+def reconcile_orders():
+    state = db().execute("SELECT * FROM woo_stock_sync WHERE id = 1 AND enabled = 1").fetchone()
+    if state is None:
+        return
+    try:
+        woo = Woo(app.config)
+        if woo.base != state["site"]:
+            raise WooError("La URL de WooCommerce cambió desde que activaste los pedidos.")
+        now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) - timedelta(seconds=5)
+        upper = min(now, datetime.fromisoformat(state["checked_until"]) + timedelta(days=1)).isoformat()
+        page, more = 1, upper > state["checked_until"]
+        while more:
+            orders, more = stock.fetch_page(woo, state, upper, page)
+            with catalog_lock, db() as connection:
+                if not connection.execute("SELECT id FROM woo_stock_sync WHERE id = 1 AND enabled = 1").fetchone():
+                    return
+                for order in orders:
+                    stock.register_order(connection, order, state)
+            page += 1
+        pending = db().execute(
+            """SELECT DISTINCT order_id FROM woo_stock_lines
+               JOIN products ON products.id = woo_stock_lines.product_id
+               WHERE state = 'pending' AND stock >= quantity ORDER BY order_id LIMIT 30"""
+        ).fetchall()
+        for row in pending:
+            order = woo.request("GET", f"wc/v3/orders/{row['order_id']}", missing_ok=True,
+                                params={"_fields": "id,status,date_paid_gmt,line_items"})
+            with catalog_lock, db() as connection:
+                if not connection.execute("SELECT id FROM woo_stock_sync WHERE id = 1 AND enabled = 1").fetchone():
+                    return
+                if order is None:
+                    connection.execute("DELETE FROM woo_stock_lines WHERE order_id = ? AND state = 'pending'",
+                                       (row["order_id"],))
+                else:
+                    stock.register_order(connection, order, state)
+        with db() as connection:
+            connection.execute("UPDATE woo_stock_sync SET checked_until = ?, last_error = NULL WHERE id = 1",
+                               (max(upper, state["checked_until"]),))
+    except (WooError, ValueError) as error:
+        with db() as connection:
+            connection.execute("UPDATE woo_stock_sync SET last_error = ? WHERE id = 1", (str(error),))
+
+
+def run_order_cycle():
+    if orders_lock.acquire(blocking=False):
+        try:
+            with app.app_context():
+                reconcile_orders()
+        finally:
+            orders_lock.release()
+
+
+def watch_orders():
+    while True:
+        orders_wakeup.clear()
+        try:
+            run_order_cycle()
+        except (pymysql.Error, sqlite3.Error, ValueError, KeyError, TypeError):
+            app.logger.exception("No se pudo conciliar el inventario de WooCommerce.")
+        orders_wakeup.wait(timeout=60)
 
 
 @app.template_filter()
 def money(cents):
-    return f"{cents // 100}.{cents % 100:02d}"
+    cents = int(cents)
+    absolute = abs(cents)
+    return f"{'-' if cents < 0 else ''}{absolute // 100}.{absolute % 100:02d}"
 
 
 @app.get("/fotos/<photo_id>.jpg")
@@ -491,7 +794,9 @@ def sync(product_id):
         )
         payload = {
             "name": item["name"], "regular_price": money(item["price_cents"]),
-            "description": str(escape(item["description"])).replace("\n", "<br>"),
+            "description": (catalog.HTML_CLEANER.clean(item["description"])
+                            if stock.metadata(db(), product_id)["description_html"]
+                            else str(escape(item["description"])).replace("\n", "<br>")),
             "images": images, "attributes": attributes,
         }
         metadata = []
@@ -613,6 +918,7 @@ if __name__ == "__main__":
     from waitress import serve
 
     secure = app.config["SESSION_COOKIE_SECURE"]
+    Thread(target=watch_orders, daemon=True, name="woocommerce-stock").start()
     serve(app, host="127.0.0.1", port=int(os.getenv("ALMACEN_PORT", "8002")),
           url_scheme="https" if secure else "http", threads=6,
           max_request_body_size=app.config["MAX_CONTENT_LENGTH"])

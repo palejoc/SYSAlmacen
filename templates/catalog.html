@@ -10,19 +10,31 @@
 </div></div>
 {% if error %}<div class="notice error" role="alert" data-alert="error">{{ error }}</div>{% endif %}
 <div class="catalog-layout">
-  <form method="post" class="panel form-panel catalog-form">
+  <form method="post" class="panel form-panel catalog-form" {% if kind == 'template' %}data-template-editor{% endif %}>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <h2>{{ icon(labels[2]) }} Agregar {{ labels[1] | lower }}</h2>
+    {% if editing %}<input type="hidden" name="editar" value="{{ editing.id }}">{% endif %}
+    <h2>{{ icon(labels[2]) }} {{ 'Editar' if editing else 'Agregar' }} {{ labels[1] | lower }}</h2>
     <label>Nombre <input name="name" maxlength="80" value="{{ values.get('name', '') }}" required></label>
     {% if kind == 'attribute' %}
     <label>Valores sugeridos <textarea name="detail" rows="4" placeholder="Algodón&#10;Lino&#10;Poliéster">{{ values.get('detail', '') }}</textarea></label>
     <p class="hint">Escribe un valor por línea. Déjalo vacío para permitir texto libre.</p>
     {% elif kind == 'template' %}
-    <label>Texto de la plantilla <textarea name="detail" rows="7" maxlength="3000" required placeholder="{producto} de Pimienta Kids.&#10;Material: {material}">{{ values.get('detail', '') }}</textarea></label>
+    <label class="inline-check"><input name="html" type="checkbox" value="1" {{ 'checked' if values.get('html') }}> Editar como HTML</label>
+    <div class="template-toolbar">
+      <button class="button secondary" type="button" data-insert-media="link">Enlace</button>
+      <button class="button secondary" type="button" data-insert-media="image">Imagen</button>
+      <button class="button secondary" type="button" data-insert-media="video">Video</button>
+    </div>
+    <label>Texto de la plantilla <textarea name="detail" rows="7" maxlength="12000" required placeholder="{producto} de Pimienta Kids.&#10;Material: {material}">{{ values.get('detail', '') }}</textarea></label>
+    <button class="button secondary" type="button" data-show-template-preview>Ver vista previa</button>
+    <div class="description-preview" data-template-preview data-preview-url="{{ url_for('template_preview') }}" hidden>
+      <span>Vista previa</span><div data-preview-content></div>
+    </div>
     <p class="hint">Se completan automáticamente <code>{producto}</code>, <code>{sku}</code>, <code>{talla}</code>, <code>{color}</code>, <code>{categoria}</code> y <code>{precio}</code>. Una variable como <code>{material}</code> crea un campo para completar en la ficha.</p>
     <label class="inline-check"><input name="default" type="checkbox" value="1" {{ 'checked' if values.get('default') }}> Usar por defecto en productos nuevos</label>
     {% endif %}
     <button class="button primary">{{ icon('save') }} Guardar</button>
+    {% if editing %}<a class="field-link" href="{{ url_for('catalog_entries', kind='template') }}">Cancelar edición</a>{% endif %}
   </form>
   <section class="panel catalog">
     <div class="catalog-head"><h2>Registros</h2><span class="count">{{ entries|length }}</span></div>
@@ -32,7 +44,17 @@
       <li>
         <strong>{{ entry.name }}</strong>
         {% if entry.is_default %}<span class="pill good">Predeterminada</span>{% endif %}
-        {% if entry.detail %}<p>{{ entry.detail }}</p>{% endif %}
+        {% if entry.detail %}<p>{{ 'Plantilla HTML' if entry.is_html else entry.detail }}</p>{% endif %}
+        {% if kind == 'template' %}
+        <div class="template-toolbar">
+        <a class="button secondary" href="{{ url_for('catalog_entries', kind='template', editar=entry.id) }}">Editar</a>
+        <form method="post" data-confirm="¿Eliminar esta plantilla? Las fichas conservarán sus descripciones.">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="editar" value="{{ entry.id }}">
+          <button class="button quiet" name="action" value="delete">Eliminar</button>
+        </form>
+        </div>
+        {% endif %}
         {% if kind == 'template' and not entry.is_default %}
         <form method="post" class="make-default">
           <input type="hidden" name="csrf" value="{{ csrf }}">

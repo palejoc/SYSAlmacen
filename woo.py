@@ -29,7 +29,7 @@ class Woo:
         if self.new_status not in {"draft", "publish"}:
             raise WooError("WOO_NEW_STATUS debe ser draft o publish.")
 
-    def request(self, method, path, *, media=False, missing_ok=False, **kwargs):
+    def request(self, method, path, *, media=False, missing_ok=False, with_headers=False, **kwargs):
         try:
             response = requests.request(
                 method, self.base + "/wp-json/" + path,
@@ -45,7 +45,7 @@ class Woo:
         except ValueError:
             result = None
         if 200 <= response.status_code < 300 and isinstance(result, (list, dict)):
-            return result
+            return (result, response.headers) if with_headers else result
         code = result.get("code", "") if isinstance(result, dict) else ""
         safe_code = "".join(char for char in str(code) if char.isalnum() or char == "_")[:80]
         detail = f" · {safe_code}" if safe_code else ""
