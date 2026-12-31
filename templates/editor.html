@@ -26,12 +26,21 @@
   </div>
 </div>
 {% if error %}<div class="notice error" role="alert" data-alert="error">{{ error }}</div>{% endif %}
+<nav class="editor-jumps" aria-label="Secciones de la ficha">
+  <a href="#datos">{{ icon('box-seam') }} Datos</a>
+  {% if not product %}<a href="#variantes">{{ icon('collection') }} Tallas y colores</a>{% endif %}
+  <a href="#catalogo">{{ icon('tags') }} Catálogo</a>
+  <a href="#descripcion">{{ icon('file-text') }} Descripción</a>
+  <a href="#fotos">{{ icon('images') }} Fotos</a>
+  <a href="#promociones">{{ icon('gift') }} Promociones</a>
+  {% if product %}<a href="#tienda">{{ icon('cart3') }} WooCommerce</a>{% endif %}
+</nav>
 <div class="editor-layout">
   <form method="post" enctype="multipart/form-data" class="editor-form" data-product-form data-currency="{{ currency }}" data-sku="{{ product.sku if product else '' }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if product %}<input type="hidden" name="revision" value="{{ revision if revision is defined else product.revision }}">{% endif %}
     {% if not product %}<input type="hidden" name="create_operation" value="{{ operation }}">{% endif %}
-    <section class="panel form-panel">
+    <section class="panel form-panel" id="datos">
       <h2>{{ icon('box-seam') }} Datos del producto</h2>
       <div class="form-grid">
         <label class="wide">Nombre <input name="name" maxlength="150" value="{{ values.get('name', '') }}" required autocomplete="off"></label>
@@ -49,7 +58,7 @@
       </div>
     </section>
     {% if not product %}
-    <section class="panel form-panel" data-repeat>
+    <section class="panel form-panel" id="variantes" data-repeat>
       <h2>{{ icon('collection') }} Tallas y colores por lote</h2>
       <p class="hint">Cada fila crea un SKU con su propio stock. El precio de la ficha se usa cuando dejas el precio de la fila vacío.</p>
       <div data-rows>
@@ -63,7 +72,7 @@
       <button class="button secondary" data-add-row type="button">{{ icon('plus-lg') }} Agregar talla o color</button>
     </section>
     {% endif %}
-    <section class="panel form-panel">
+    <section class="panel form-panel" id="catalogo">
       <h2>{{ icon('tags') }} Catálogo del producto</h2>
       <div class="form-grid">
         {% for field, kind, title, selected in [('categories', 'category', 'Categorías', selected_categories), ('tags', 'tag', 'Etiquetas', selected_tags)] %}
@@ -95,7 +104,7 @@
       </div>
       <button class="button quiet refresh-catalog" type="button" data-refresh-catalog>{{ icon('collection') }} Actualizar opciones</button>
     </section>
-    <section class="panel form-panel">
+    <section class="panel form-panel" id="descripcion">
       <h2>{{ icon('file-text') }} Descripción</h2>
       <label>Plantilla
         <select name="template" data-template-select>
@@ -123,7 +132,7 @@
         <span>Vista previa</span><div data-preview-content>{{ values.get('description', '') }}</div>
       </div>
     </section>
-    <section class="panel form-panel">
+    <section class="panel form-panel" id="fotos">
       <h2>{{ icon('images') }} Fotos</h2>
       <p class="hint">Hasta 8 fotos en JPG, PNG o WebP. Máximo 8 MB por foto. La primera es la portada.</p>
       {% if photos %}
@@ -142,7 +151,7 @@
       </label>
       <div class="gallery previews" id="previews" aria-live="polite"></div>
     </section>
-    <section class="panel form-panel">
+    <section class="panel form-panel" id="promociones">
       <h2>{{ icon('gift') }} Promoción por cantidad</h2>
       <label class="inline-check"><input type="checkbox" name="promo_enabled" value="1" {{ 'checked' if promo_enabled }}> Registrar precios por pack</label>
       <div class="promo-fields" data-promo-fields data-repeat {{ 'hidden' if not promo_enabled }}>
@@ -164,7 +173,7 @@
     </section>
     <div class="editor-actions"><button class="button primary" type="submit">{{ icon('save') }} Guardar producto</button></div>
   </form>
-  <aside class="panel form-panel integration">
+  <aside class="panel form-panel integration" id="tienda">
     <h2>{{ icon('cart3') }} WooCommerce</h2>
     {% if product %}
       <div class="product-shortcuts">

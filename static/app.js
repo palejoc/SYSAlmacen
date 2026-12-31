@@ -42,16 +42,27 @@ syncForm?.addEventListener("submit", async (event) => {
 
 const menu = document.querySelector("[data-menu]");
 const sidebar = document.querySelector("#workspace-nav");
-menu?.addEventListener("click", () => {
-  menu.setAttribute("aria-expanded", String(sidebar.classList.toggle("open")));
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && sidebar?.classList.contains("open")) {
+if (menu && sidebar) {
+  function closeMenu(restoreFocus = false) {
     sidebar.classList.remove("open");
     menu.setAttribute("aria-expanded", "false");
-    menu.focus();
+    if (restoreFocus) menu.focus();
   }
-});
+
+  menu.addEventListener("click", () => {
+    const open = sidebar.classList.toggle("open");
+    menu.setAttribute("aria-expanded", String(open));
+    if (open) (sidebar.querySelector('[aria-current="page"]') || sidebar.querySelector("a")).focus();
+  });
+  document.querySelector("[data-nav-shade]").addEventListener("click", () => closeMenu(true));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && sidebar.classList.contains("open")) closeMenu(true);
+  });
+  document.addEventListener("focusin", (event) => {
+    if (event.target !== menu && !sidebar.contains(event.target)) closeMenu();
+  });
+  window.matchMedia("(max-width: 760px)").addEventListener("change", () => closeMenu());
+}
 
 const alertMessage = document.querySelector("[data-alert]");
 if (alertMessage && window.Swal) {

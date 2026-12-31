@@ -7,9 +7,9 @@
 {%- endmacro %}
 
 {% macro product_table(products, currency) %}
-<div class="table-wrap">
+<div class="table-wrap" role="region" aria-label="Tabla de productos" tabindex="0">
   <table>
-    <thead><tr><th>Producto</th><th>SKU</th><th>Precio</th><th>Stock</th><th>WooCommerce</th><th><span class="sr-only">Abrir</span></th></tr></thead>
+    <thead><tr><th scope="col">Producto</th><th scope="col">SKU</th><th scope="col">Precio</th><th scope="col">Stock</th><th scope="col">WooCommerce</th><th scope="col"><span class="sr-only">Abrir</span></th></tr></thead>
     <tbody>
       {% for product in products %}
       <tr>
