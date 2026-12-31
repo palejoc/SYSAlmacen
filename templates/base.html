@@ -6,7 +6,7 @@
   <title>{% block title %}Almacén{% endblock %} · Pimienta Kids</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/sweetalert2.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=3) }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css', v=2) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css', v=3) }}">
   <script src="{{ url_for('static', filename='vendor/sweetalert2.min.js') }}" defer></script>
   <script src="{{ url_for('static', filename='app.js', v=2) }}" defer></script>
   {% block head %}{% endblock %}
@@ -26,8 +26,12 @@
       <span>Pimienta <em>Kids</em><small>Gestión de almacén</small></span>
     </a>
     {% if logged_in %}
+    <form class="global-search" action="{{ url_for('inventory') }}" method="get" aria-label="Búsqueda rápida">
+      <input type="search" name="q" maxlength="120" aria-label="Buscar por nombre o SKU" placeholder="Buscar por nombre o SKU">
+      <button class="button quiet" type="submit" aria-label="Buscar en el inventario">{{ icon('search') }}</button>
+    </form>
     <div class="top-actions">
-    {% if endpoint != 'index' %}
+    {% if endpoint not in ('index', 'inventory') and not (endpoint == 'editor' and not request.view_args.product_id) %}
     <a class="button primary" href="{{ url_for('editor') }}" aria-label="Nuevo producto" title="Nuevo producto">{{ icon('plus-lg') }} <span>Nuevo producto</span></a>
     {% endif %}
     <form method="post" action="{{ url_for('logout') }}">
@@ -44,7 +48,7 @@
   <nav aria-label="Navegación del almacén">
     <a href="{{ url_for('index') }}" {{ 'aria-current=page' if endpoint == 'index' }}>{{ icon('grid') }} Panel</a>
     <a href="{{ url_for('inventory') }}" {{ 'aria-current=page' if endpoint in ('inventory', 'editor', 'sync') }}>{{ icon('box-seam') }} Productos</a>
-    <a href="{{ url_for('movements') }}" {{ 'aria-current=page' if endpoint == 'movements' }}>{{ icon('collection') }} Movimientos</a>
+    <a href="{{ url_for('movements') }}" {{ 'aria-current=page' if endpoint == 'movements' }}>{{ icon('arrow-left-right') }} Movimientos</a>
     <div class="nav-section">Catálogo</div>
     {% for kind, label, glyph in [('category','Categorías','collection'), ('attribute','Atributos','sliders'), ('tag','Etiquetas','tag'), ('template','Plantillas','file-text')] %}
     <a href="{{ url_for('catalog_entries', kind=kind) }}" {{ 'aria-current=page' if endpoint == 'catalog_entries' and request.view_args.kind == kind }}>{{ icon(glyph) }} {{ label }}</a>

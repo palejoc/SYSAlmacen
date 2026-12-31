@@ -6,14 +6,14 @@
   <label>Color <input name="variant_color" maxlength="50" value="{{ color }}"></label>
   <label>Precio <input name="variant_price" inputmode="decimal" placeholder="Precio de la ficha" value="{{ price }}"></label>
   <label>Unidades <input name="variant_stock" type="number" min="0" max="9999999" value="{{ stock }}"></label>
-  <button class="button quiet" data-remove-row type="button">Quitar</button>
+  <button class="button quiet" data-remove-row type="button">{{ icon('x-lg') }} Quitar</button>
 </div>
 {% endmacro %}
 {% macro promo_row(quantity='', total='') %}
 <div class="repeat-row">
   <label>Unidades <input name="promo_qty" type="number" min="2" max="999" value="{{ quantity }}"></label>
   <label>Precio total ({{ currency }}) <input name="promo_total" inputmode="decimal" placeholder="0.00" value="{{ total }}"></label>
-  <button class="button quiet" data-remove-row type="button">Quitar</button>
+  <button class="button quiet" data-remove-row type="button">{{ icon('x-lg') }} Quitar</button>
 </div>
 {% endmacro %}
 {% block title %}{{ product.name if product else 'Nuevo producto' }}{% endblock %}
@@ -171,7 +171,7 @@
         <p class="hint">Guarda el precio del pack completo. La regla de cobro se configura en WooCommerce.</p>
       </div>
     </section>
-    <div class="editor-actions"><button class="button primary" type="submit">{{ icon('save') }} Guardar producto</button></div>
+    <div class="editor-actions"><a class="button quiet" href="{{ url_for('inventory') }}">Volver al inventario</a><button class="button primary" type="submit">{{ icon('save') }} Guardar producto</button></div>
   </form>
   <aside class="panel form-panel integration" id="tienda">
     <h2>{{ icon('cart3') }} WooCommerce</h2>

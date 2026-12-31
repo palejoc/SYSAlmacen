@@ -1,19 +1,21 @@
 {% macro icon(name) -%}<span class="icon icon-{{ name }}" aria-hidden="true"></span>{%- endmacro %}
 
 {% macro status(product) -%}
-  {% if product.sync_error %}<span class="pill bad">Error de envío</span>
-  {% elif product.synced_revision == product.revision %}<span class="pill good">Sincronizado</span>
-  {% else %}<span class="pill pending">Pendiente</span>{% endif %}
+  {% if product.sync_error %}<span class="pill bad">{{ icon('exclamation-circle') }} Error de envío</span>
+  {% elif product.synced_revision == product.revision %}<span class="pill good">{{ icon('check2-circle') }} Sincronizado</span>
+  {% else %}<span class="pill pending">{{ icon('cloud-arrow-up') }} Pendiente</span>{% endif %}
 {%- endmacro %}
 
 {% macro product_table(products, currency) %}
-<div class="table-wrap" role="region" aria-label="Tabla de productos" tabindex="0">
-  <table>
-    <thead><tr><th scope="col">Producto</th><th scope="col">SKU</th><th scope="col">Precio</th><th scope="col">Stock</th><th scope="col">WooCommerce</th><th scope="col"><span class="sr-only">Abrir</span></th></tr></thead>
-    <tbody>
+<div class="table-wrap product-table-wrap" role="region" aria-label="Tabla de productos">
+  <table class="product-table" role="table">
+    <thead role="rowgroup">
+      <tr role="row"><th scope="col" role="columnheader">Producto</th><th scope="col" role="columnheader">SKU</th><th scope="col" role="columnheader">Precio</th><th scope="col" role="columnheader">Stock</th><th scope="col" role="columnheader">WooCommerce</th></tr>
+    </thead>
+    <tbody role="rowgroup">
       {% for product in products %}
-      <tr>
-        <td><a class="product-link" href="{{ url_for('editor', product_id=product.id) }}">
+      <tr role="row">
+        <td class="product-cell" role="cell"><a class="product-link" href="{{ url_for('editor', product_id=product.id) }}">
           {% if product.cover %}
           <img class="thumbnail" src="{{ url_for('photo', photo_id=product.cover) }}" alt="" loading="lazy">
           {% else %}<span class="thumbnail empty-thumb">{{ icon('images') }}</span>{% endif %}
@@ -21,10 +23,13 @@
           {% if product.category or product.size or product.color or product.location %}
           <small>{{ [product.category, product.size, product.color, product.location] | select | join(' · ') }}</small>{% endif %}</span>
         </a></td>
-        <td class="sku">{{ product.sku }}</td>
-        <td class="nowrap">{{ currency }} {{ product.price_cents | money }}</td>
-        <td>{{ product.stock }} {% if product.minimum and product.stock <= product.minimum %}<span class="pill pending">Reponer</span>{% endif %}</td><td>{{ status(product) }}</td>
-        <td><a class="row-link" aria-label="Abrir {{ product.name }}" href="{{ url_for('editor', product_id=product.id) }}">{{ icon('chevron-right') }}</a></td>
+        <td class="sku" role="cell">{{ product.sku }}</td>
+        <td class="product-price" role="cell"><span class="cell-label" aria-hidden="true">Precio</span>{{ currency }} {{ product.price_cents | money }}</td>
+        <td role="cell"><span class="cell-label" aria-hidden="true">Stock</span><span>{{ product.stock }}</span>
+          {% if product.stock == 0 %}<span class="pill bad">Sin stock</span>
+          {% elif product.minimum and product.stock <= product.minimum %}<span class="pill pending">Reponer</span>{% endif %}
+        </td>
+        <td class="woo-cell" role="cell"><span class="cell-label" aria-hidden="true">WooCommerce</span>{{ status(product) }}</td>
       </tr>
       {% endfor %}
     </tbody>

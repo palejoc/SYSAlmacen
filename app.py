@@ -194,8 +194,10 @@ def index():
         return inventory()
     summary = inventory_summary()
     recent = db().execute(
-        """SELECT products.*, (SELECT photo_id FROM photos WHERE product_id = products.id
-           ORDER BY position LIMIT 1) AS cover FROM products ORDER BY id DESC LIMIT 7"""
+        """SELECT products.*, inventory_items.location, inventory_items.minimum,
+           (SELECT photo_id FROM photos WHERE product_id = products.id ORDER BY position LIMIT 1) AS cover
+           FROM products LEFT JOIN inventory_items ON products.id = inventory_items.product_id
+           ORDER BY products.id DESC LIMIT 7"""
     ).fetchall()
     gallery = db().execute(
         """SELECT p.id, p.name, p.price_cents,
@@ -203,7 +205,24 @@ def index():
            FROM products p WHERE EXISTS (SELECT 1 FROM photos WHERE product_id = p.id)
            ORDER BY p.id DESC LIMIT 4"""
     ).fetchall()
-    return render_template("dashboard.html", summary=summary, recent=recent, gallery=gallery)
+    return render_template("dashboard.html", summary=summary, recent=recent, gallery=gallery,
+                           activity=inventory_activity())
+
+
+def inventory_activity():
+    today = datetime.now(timezone.utc).date()
+    first = today - timedelta(days=6)
+    rows = db().execute(
+        """SELECT substr(created_at, 1, 10) AS day,
+           SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END) AS received,
+           SUM(CASE WHEN quantity < 0 THEN -quantity ELSE 0 END) AS removed
+           FROM stock_movements WHERE created_at >= ? AND created_at < ?
+           GROUP BY substr(created_at, 1, 10)""",
+        (first.isoformat(), (today + timedelta(days=1)).isoformat()),
+    ).fetchall()
+    daily = {row["day"]: (row["received"], row["removed"]) for row in rows}
+    return [(day, *daily.get(day.isoformat(), (0, 0)))
+            for day in (first + timedelta(days=offset) for offset in range(7))]
 
 
 def inventory_summary():
@@ -211,7 +230,7 @@ def inventory_summary():
         """SELECT count(*) AS products, coalesce(sum(stock), 0) AS units,
            count(CASE WHEN synced_revision = revision AND sync_error IS NULL THEN 1 END) AS synced,
            count(CASE WHEN stock = 0 THEN 1 END) AS out_of_stock,
-           count(CASE WHEN minimum > 0 AND stock <= minimum THEN 1 END) AS low,
+           count(CASE WHEN stock > 0 AND minimum > 0 AND stock <= minimum THEN 1 END) AS low_with_stock,
            coalesce(sum(stock * cost_cents), 0) AS value
            FROM products LEFT JOIN inventory_items ON products.id = inventory_items.product_id"""
     ).fetchone()

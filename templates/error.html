@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "components.html" import icon %}
 {% block title %}Aviso{% endblock %}
 {% block body %}
-<div class="notice error" role="alert">{{ message }}</div>
-<a class="button secondary" href="{{ url_for('index') }}">Volver al inventario</a>
+<section class="panel form-panel error-panel">
+  <h1>{{ icon('exclamation-circle') }} Aviso de SYSAlmacen</h1>
+  <p class="notice error" role="alert">{{ message }}</p>
+  <a class="button secondary" href="{{ url_for('index') }}">{{ icon('arrow-left') }} Volver al almacén</a>
+</section>
 {% endblock %}

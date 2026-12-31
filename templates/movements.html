@@ -11,8 +11,8 @@
   </a>
 </div>
 {% if product %}
-<section class="panel form-panel catalog">
-  <h2>Registrar movimiento</h2>
+<section class="panel form-panel catalog movement-card">
+  <h2>{{ icon('arrow-left-right') }} Registrar movimiento</h2>
   <form method="post" action="{{ url_for('register_movement', product_id=product.id) }}" data-movement data-stock="{{ product.stock }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="operation" value="{{ operation }}">
@@ -35,7 +35,7 @@
   </form>
 </section>
 {% else %}
-<section class="panel form-panel catalog">
+<section class="panel form-panel catalog movement-card">
   <h2>{{ icon('cart3') }} Ventas de WooCommerce</h2>
   {% if state and state.enabled %}
   <p class="hint">Activada desde {{ state.started_at|replace('T', ' ') }} UTC. Pedidos consultados hasta {{ state.checked_until|replace('T', ' ') }} UTC.</p>
@@ -69,18 +69,21 @@
 </section>
 {% endif %}
 <section class="panel catalog">
-  <div class="catalog-head"><h2>Historial de stock</h2></div>
+  <div class="catalog-head"><h2>{{ icon('collection') }} Historial de stock</h2></div>
   {% if rows %}
     <div class="table-wrap" role="region" aria-label="Tabla de movimientos" tabindex="0">
-    <table>
-      <thead><tr><th scope="col">Fecha UTC</th><th scope="col">Producto</th><th scope="col">Movimiento</th><th scope="col">Unidades</th><th scope="col">Saldo</th><th scope="col">Motivo</th><th scope="col">Usuario</th></tr></thead>
-      <tbody>
+    <table class="movement-table" role="table">
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Fecha UTC</th><th scope="col" role="columnheader">Producto</th><th scope="col" role="columnheader">Movimiento</th><th scope="col" role="columnheader">Unidades</th><th scope="col" role="columnheader">Saldo</th><th scope="col" role="columnheader">Motivo</th><th scope="col" role="columnheader">Usuario</th></tr></thead>
+      <tbody role="rowgroup">
         {% for row in rows %}
-        <tr>
-          <td class="nowrap">{{ row.created_at|replace('T', ' ') }}</td>
-          <td><a href="{{ url_for('movements', producto=row.product_id) }}">{{ row.name }}</a><br><small>{{ row.sku }}</small></td>
-          <td>{{ kinds[row.kind] }}</td><td>{{ '+' if row.quantity > 0 else '' }}{{ row.quantity }}</td>
-          <td>{{ row.previous_stock }} → {{ row.new_stock }}</td><td>{{ row.note }}</td><td>{{ row.actor }}</td>
+        <tr role="row">
+          <td class="movement-date" role="cell"><span class="cell-label" aria-hidden="true">Fecha UTC</span><time datetime="{{ row.created_at }}Z">{{ row.created_at|replace('T', ' ') }}</time></td>
+          <td class="movement-product" role="cell"><a href="{{ url_for('movements', producto=row.product_id) }}">{{ row.name }}</a><small>{{ row.sku }}</small></td>
+          <td role="cell"><span class="cell-label" aria-hidden="true">Movimiento</span>{{ kinds[row.kind] }}</td>
+          <td role="cell"><span class="cell-label" aria-hidden="true">Unidades</span><span class="pill {{ 'good' if row.quantity > 0 else 'bad' if row.quantity < 0 else 'neutral' }}">{{ '+' if row.quantity > 0 else '' }}{{ row.quantity }}</span></td>
+          <td role="cell"><span class="cell-label" aria-hidden="true">Saldo</span>{{ row.previous_stock }} → {{ row.new_stock }}</td>
+          <td role="cell"><span class="cell-label" aria-hidden="true">Motivo</span>{{ row.note }}</td>
+          <td role="cell"><span class="cell-label" aria-hidden="true">Usuario</span>{{ row.actor }}</td>
         </tr>
         {% endfor %}
       </tbody>

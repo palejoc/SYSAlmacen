@@ -36,26 +36,26 @@
     <button class="button primary">{{ icon('save') }} Guardar</button>
     {% if editing %}<a class="field-link" href="{{ url_for('catalog_entries', kind='template') }}">Cancelar edición</a>{% endif %}
   </form>
-  <section class="panel catalog">
-    <div class="catalog-head"><h2>Registros</h2><span class="count">{{ entries|length }}</span></div>
+  <section class="panel catalog" aria-labelledby="records-heading">
+    <div class="catalog-head"><h2 id="records-heading">{{ icon(labels[2]) }} Registros</h2><span class="count" aria-label="{{ entries|length }} registros">{{ entries|length }}</span></div>
     {% if entries %}
     <ul class="entry-list">
     {% for entry in entries %}
-      <li>
+      <li class="catalog-record">
+        <div class="record-detail">
         <strong>{{ entry.name }}</strong>
         {% if entry.is_default %}<span class="pill good">Predeterminada</span>{% endif %}
         {% if entry.detail %}<p>{{ 'Plantilla HTML' if entry.is_html else entry.detail }}</p>{% endif %}
+        </div>
         {% if kind == 'template' %}
-        <div class="template-toolbar">
-        <a class="button secondary" href="{{ url_for('catalog_entries', kind='template', editar=entry.id) }}">Editar</a>
+        <div class="record-actions">
+        <a class="button secondary" href="{{ url_for('catalog_entries', kind='template', editar=entry.id) }}">{{ icon('pencil') }} Editar</a>
         <form method="post" data-confirm="¿Eliminar esta plantilla? Las fichas conservarán sus descripciones.">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="editar" value="{{ entry.id }}">
-          <button class="button quiet" name="action" value="delete">Eliminar</button>
+          <button class="button danger" name="action" value="delete">{{ icon('trash') }} Eliminar</button>
         </form>
-        </div>
-        {% endif %}
-        {% if kind == 'template' and not entry.is_default %}
+        {% if not entry.is_default %}
         <form method="post" class="make-default">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="action" value="default">
@@ -63,10 +63,12 @@
           <button class="button secondary">{{ icon('check2-circle') }} Usar por defecto</button>
         </form>
         {% endif %}
+        </div>
+        {% endif %}
       </li>
     {% endfor %}
     </ul>
-    {% else %}<div class="inline-empty">Todavía no hay registros.</div>{% endif %}
+    {% else %}<div class="inline-empty">{{ icon(labels[2]) }} Todavía no hay registros.</div>{% endif %}
   </section>
 </div>
 {% endblock %}
