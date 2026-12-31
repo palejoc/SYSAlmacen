@@ -135,14 +135,6 @@ input[type=file] { width: 100%; }
 .notice { padding: .85rem 1rem; margin-bottom: 1rem; background: var(--mint); color: var(--mint-ink); border-radius: 10px; overflow-wrap: anywhere; }
 .notice.error { background: var(--rose); color: var(--rose-ink); }
 .guest { min-height: 100dvh; background: radial-gradient(ellipse at 10% 0%, var(--accent-light), transparent 60%), var(--canvas); }
-.login { max-width: 440px; margin: clamp(1rem, 7vh, 4.5rem) auto 0; padding: clamp(1.25rem, 5vw, 2.25rem); border-top: 4px solid var(--accent); }
-.login input { min-height: 44px; }
-.login .primary { min-height: 44px; margin-top: .3rem; }
-.login h1, h2, h3 { font-family: var(--display-font); }
-h1 { font-size: 2rem; }
-.login p { margin: .55rem 0 1.15rem; }
-.login form { display: grid; gap: .85rem; }
-
 @media (max-width: 720px) {
   .top-inner, .container { width: calc(100% - 2rem); }
   .container { padding-top: 1.65rem; }

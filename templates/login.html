@@ -1,15 +1,61 @@
 {% extends "base.html" %}
+{% from "components.html" import icon %}
 {% block title %}Iniciar sesión{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='login.css', v=1) }}">
+<script src="{{ url_for('static', filename='login.js', v=1) }}" defer></script>
+{% endblock %}
+{% block body_class %} login-page{% endblock %}
 {% block body %}
-<section class="panel form-panel login">
-  <h1>Almacén Pimienta Kids</h1>
-  <p>Inicia sesión para administrar el inventario.</p>
-  {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
-  <form method="post">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>Usuario <input name="username" autocomplete="username" maxlength="120" required autofocus></label>
-    <label>Contraseña <input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
-    <button class="button primary">Entrar al almacén</button>
-  </form>
-</section>
+<div class="login-shell">
+  <div class="login-art" aria-hidden="true">
+    <div class="login-scene">
+      <span class="scene-orbit"></span>
+      <span class="scene-spark scene-spark-gold"></span>
+      <span class="scene-spark scene-spark-mint"></span>
+      <span class="scene-spark scene-spark-pink"></span>
+      <div class="scene-stack">
+        <span class="scene-shadow"></span>
+        <div class="parcel parcel-large">
+          <span class="parcel-top"></span>
+          <span class="parcel-side"></span>
+          <span class="parcel-front"><span class="brand-icon"><i></i></span></span>
+        </div>
+        <div class="parcel parcel-small">
+          <span class="parcel-top"></span>
+          <span class="parcel-side"></span>
+          <span class="parcel-front">{{ icon('box-seam') }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <section class="login-card" aria-labelledby="login-heading">
+    <div class="login-intro">
+      <h1 id="login-heading">Iniciar sesión</h1>
+      <p>Accede al almacén de Pimienta Kids.</p>
+    </div>
+    {% if error %}
+    <div class="notice error login-error" id="login-error" role="alert">
+      {{ icon('exclamation-circle') }} <span>{{ error }}</span>
+    </div>
+    {% endif %}
+    <form method="post" class="login-form" {% if error %}aria-describedby="login-error"{% endif %}>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="login-field">
+        <label for="login-user">Usuario</label>
+        <input id="login-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"
+               maxlength="120" value="{{ request.form.get('username', '')[:120] }}" required>
+      </div>
+      <div class="login-field">
+        <label for="login-password">Contraseña</label>
+        <div class="password-field">
+          <input id="login-password" type="password" name="password" autocomplete="current-password" maxlength="256" required>
+          <button type="button" class="password-toggle" aria-controls="login-password" data-password-toggle hidden>Mostrar</button>
+        </div>
+      </div>
+      <button class="button primary login-submit" type="submit">Entrar al almacén {{ icon('chevron-right') }}</button>
+    </form>
+  </section>
+</div>
 {% endblock %}
